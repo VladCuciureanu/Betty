@@ -5,11 +5,12 @@ package hidbattery
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"io"
-	"strings"
 
 	protocol "github.com/vladcuciureanu/betty/driver"
+	"github.com/vladcuciureanu/betty/internal/btaddr"
 	"github.com/vladcuciureanu/betty/internal/domain"
 )
 
@@ -127,17 +128,12 @@ func Apply(devices []domain.Device, observations []Observation) []domain.Device 
 	return devices
 }
 
+// normalizeAddress returns address as 12 lower-case hex digits, the form
+// observations are matched on, or "" when it is not an address.
 func normalizeAddress(address string) string {
-	address = strings.ToLower(strings.TrimSpace(address))
-	address = strings.ReplaceAll(address, ":", "")
-	address = strings.ReplaceAll(address, "-", "")
-	if len(address) != 12 {
+	parsed, ok := btaddr.Parse(address)
+	if !ok {
 		return ""
 	}
-	for _, value := range address {
-		if !strings.ContainsRune("0123456789abcdef", value) {
-			return ""
-		}
-	}
-	return address
+	return hex.EncodeToString(parsed[:])
 }

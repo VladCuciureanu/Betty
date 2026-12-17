@@ -177,10 +177,11 @@ scanning:
 }
 
 func (b *TinyGo) connect(ctx context.Context, address string) (bluetooth.Device, error) {
-	addr, ok := parseAddress(address)
+	addr, canonical, ok := parseAddress(address)
 	if !ok {
 		return bluetooth.Device{}, domain.NewError(domain.CodeUsage, "invalid BLE address %q", address)
 	}
+	address = canonical
 	if err := b.enableContext(ctx); err != nil {
 		return bluetooth.Device{}, err
 	}
