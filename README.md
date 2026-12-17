@@ -42,7 +42,7 @@ vendor's phone app). Betty puts them behind one interface:
 ## Install
 
 Packages will be published with the first validated release. Until then, build
-from source with Go 1.24 or newer. macOS builds also need the Xcode command-line
+from source with Go 1.25 or newer. macOS builds also need the Xcode command-line
 tools.
 
 ```console
