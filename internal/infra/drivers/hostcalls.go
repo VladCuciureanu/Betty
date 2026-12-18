@@ -15,24 +15,27 @@ import (
 )
 
 // hostSession is the state one driver request may touch through host calls:
-// the devices Betty supplied, and the channels, GATT connections and
-// subscriptions the driver opened. Betty releases all of it when the request
-// finishes.
+// the devices Betty supplied, and what the driver opened — channels, HID
+// collections, GATT connections and subscriptions. Betty releases all of it
+// when the request finishes.
 type hostSession struct {
-	devices       map[string]protocol.Device
-	channels      map[channelKey]bool
+	devices map[string]protocol.Device
+	// opened is what the driver holds, by namespace and ID, with how to
+	// release it; order is the order it was opened in.
+	opened map[resource]func(context.Context) error
+	order  []resource
+	// gatt holds one connection per device; subscriptions are read by ID.
 	gatt          map[string]GATTConnection
 	subscriptions map[string]*subscription
-	hid           map[string]bool
 	next          int
 }
 
-// channelKey names a channel by transport as well as ID, since the L2CAP and
-// RFCOMM hosts allocate IDs independently.
-type channelKey struct{ transport, id string }
+// resource names something a driver opened. IDs are only unique within a
+// namespace, since each host allocates its own.
+type resource struct{ namespace, id string }
 
 func newHostSession(devices []protocol.Device) *hostSession {
-	s := &hostSession{devices: map[string]protocol.Device{}, channels: map[channelKey]bool{}, gatt: map[string]GATTConnection{}, subscriptions: map[string]*subscription{}, hid: map[string]bool{}}
+	s := &hostSession{devices: map[string]protocol.Device{}, opened: map[resource]func(context.Context) error{}, gatt: map[string]GATTConnection{}, subscriptions: map[string]*subscription{}}
 	for _, device := range devices {
 		s.devices[device.ID] = device
 	}
@@ -47,25 +50,37 @@ func (s *hostSession) device(id string) (protocol.Device, error) {
 	return device, nil
 }
 
-// close releases everything the driver left open. Each release gets its own
-// deadline because the request's context may already be done.
+// open records that the driver holds id in namespace, released by release.
+func (s *hostSession) open(namespace, id string, release func(context.Context) error) {
+	key := resource{namespace, id}
+	s.opened[key] = release
+	s.order = append(s.order, key)
+}
+
+// owns reports whether the driver holds id in namespace.
+func (s *hostSession) owns(namespace, id string) bool {
+	_, ok := s.opened[resource{namespace, id}]
+	return ok
+}
+
+// closed forgets id once the driver released it itself.
+func (s *hostSession) closed(namespace, id string) { delete(s.opened, resource{namespace, id}) }
+
+// closeSession releases everything the driver left open, newest first, so a
+// subscription stops before its connection closes. Each release gets its
+// own deadline, because the request's context may already be done, and
+// none waits past it.
 func (m *Manager) closeSession(s *hostSession) {
-	release := func(f func(context.Context) error) {
-		ctx, cancel := context.WithTimeout(context.Background(), channelCloseTimeout)
-		defer cancel()
-		_ = f(ctx)
-	}
-	for key := range s.channels {
-		release(func(ctx context.Context) error { return m.stream(key.transport).close(ctx, key.id) })
-	}
-	for _, sub := range s.subscriptions {
-		bounded(sub.stop)
-	}
-	for _, conn := range s.gatt {
-		bounded(func() { _ = conn.Close() })
-	}
-	for id := range s.hid {
-		release(func(ctx context.Context) error { return m.hid.CloseHID(ctx, id) })
+	for i := len(s.order) - 1; i >= 0; i-- {
+		release, ok := s.opened[s.order[i]]
+		if !ok {
+			continue
+		}
+		bounded(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), channelCloseTimeout)
+			defer cancel()
+			_ = release(ctx)
+		})
 	}
 }
 
@@ -139,53 +154,95 @@ func (sub *subscription) wait(ctx context.Context) ([]byte, error) {
 	}
 }
 
-// streamHost is the part of the L2CAP and RFCOMM hosts that is the same for
-// both: an open channel is read, written and closed by ID.
-type streamHost struct {
+// stream is a channel host: L2CAP or RFCOMM. Once open, a channel is read,
+// written and closed by ID the same way on both.
+type stream struct {
 	name  string
+	open  func(ctx context.Context, params json.RawMessage, s *hostSession) (string, error)
 	read  func(context.Context, string, int) ([]byte, error)
 	write func(context.Context, string, []byte) (int, error)
 	close func(context.Context, string) error
 }
 
-func (m *Manager) stream(transport string) streamHost {
-	if transport == protocol.PermissionRFCOMM {
-		return streamHost{"RFCOMM", m.rfcomm.ReadRFCOMM, m.rfcomm.WriteRFCOMM, m.rfcomm.CloseRFCOMM}
+func (m *Manager) l2capStream() stream {
+	return stream{
+		name: "L2CAP",
+		open: func(ctx context.Context, params json.RawMessage, s *hostSession) (string, error) {
+			var p protocol.L2CAPOpenParams
+			if err := decode(params, &p); err != nil {
+				return "", err
+			}
+			if _, err := s.device(p.DeviceID); err != nil {
+				return "", err
+			}
+			return m.host.OpenL2CAP(ctx, p.DeviceID, p.PSM)
+		},
+		read: m.host.ReadL2CAP, write: m.host.WriteL2CAP, close: m.host.CloseL2CAP,
 	}
-	return streamHost{"L2CAP", m.host.ReadL2CAP, m.host.WriteL2CAP, m.host.CloseL2CAP}
 }
 
-// hostPermissions maps each host-call namespace to the manifest permission it
-// requires.
-var hostPermissions = map[string]string{
-	"l2cap":   protocol.PermissionL2CAP,
-	"rfcomm":  protocol.PermissionRFCOMM,
-	"storage": protocol.PermissionStorage,
-	"gatt":    protocol.PermissionGATT,
-	"hid":     protocol.PermissionHID,
+func (m *Manager) rfcommStream() stream {
+	return stream{
+		name: "RFCOMM",
+		open: func(ctx context.Context, params json.RawMessage, s *hostSession) (string, error) {
+			var p protocol.RFCOMMOpenParams
+			if err := decode(params, &p); err != nil {
+				return "", err
+			}
+			if _, err := s.device(p.DeviceID); err != nil {
+				return "", err
+			}
+			return m.rfcomm.OpenRFCOMM(ctx, p.DeviceID, p.ServiceUUID)
+		},
+		read: m.rfcomm.ReadRFCOMM, write: m.rfcomm.WriteRFCOMM, close: m.rfcomm.CloseRFCOMM,
+	}
 }
+
+// hostCall is one host call a driver made.
+type hostCall struct {
+	driver    protocol.Manifest
+	operation string // the method after its namespace, such as "open"
+	params    json.RawMessage
+	session   *hostSession
+}
+
+// namespace is one host-call namespace: the manifest permission it needs
+// and its handler. Adding a channel kind means adding a row here.
+type namespace struct {
+	permission string
+	handle     func(context.Context, hostCall) (any, error)
+}
+
+func (m *Manager) namespaces() map[string]namespace {
+	return map[string]namespace{
+		"l2cap":   {protocol.PermissionL2CAP, m.streamHandler("l2cap", m.l2capStream)},
+		"rfcomm":  {protocol.PermissionRFCOMM, m.streamHandler("rfcomm", m.rfcommStream)},
+		"storage": {protocol.PermissionStorage, m.handleStorage},
+		"gatt":    {protocol.PermissionGATT, m.handleGATT},
+		"hid":     {protocol.PermissionHID, m.handleHID},
+	}
+}
+
+// hostPermissions maps each host-call namespace to the manifest permission
+// it requires, for checks that don't make the call.
+var hostPermissions = func() map[string]string {
+	permissions := map[string]string{}
+	for name, ns := range (&Manager{}).namespaces() {
+		permissions[name] = ns.permission
+	}
+	return permissions
+}()
 
 func (m *Manager) handleHost(ctx context.Context, driver protocol.Manifest, message protocol.Message, s *hostSession) (json.RawMessage, error) {
-	namespace, operation, _ := strings.Cut(message.Method, ".")
-	permission, known := hostPermissions[namespace]
+	name, operation, _ := strings.Cut(message.Method, ".")
+	ns, known := m.namespaces()[name]
 	if !known {
 		return nil, domain.NewError(domain.CodeUnsupported, "unsupported host method %q", message.Method)
 	}
-	if !hasPermission(driver, permission) {
-		return nil, domain.NewError(domain.CodePermission, "driver %s lacks %s permission", driver.ID, permission)
+	if !hasPermission(driver, ns.permission) {
+		return nil, domain.NewError(domain.CodePermission, "driver %s lacks %s permission", driver.ID, ns.permission)
 	}
-	var result any
-	var err error
-	switch namespace {
-	case "l2cap", "rfcomm":
-		result, err = m.handleStream(ctx, namespace, operation, message.Params, s)
-	case "storage":
-		result, err = m.handleStorage(driver, operation, message.Params)
-	case "gatt":
-		result, err = m.handleGATT(ctx, operation, message.Params, s)
-	case "hid":
-		result, err = m.handleHID(ctx, operation, message.Params, s)
-	}
+	result, err := ns.handle(ctx, hostCall{driver: driver, operation: operation, params: message.Params, session: s})
 	if err != nil {
 		return nil, err
 	}
@@ -211,88 +268,70 @@ func readContext(ctx context.Context, timeoutMS int) (context.Context, context.C
 	return ctx, cancel, nil
 }
 
-func (m *Manager) handleStream(ctx context.Context, transport, operation string, params json.RawMessage, s *hostSession) (any, error) {
-	host := m.stream(transport)
-	if operation == "open" {
-		var deviceID, channel string
-		var err error
-		if transport == protocol.PermissionRFCOMM {
-			var p protocol.RFCOMMOpenParams
-			if err := decode(params, &p); err != nil {
+// streamHandler serves the host calls of the channel host stream returns,
+// asked for when a call comes so that the table can be read without hosts.
+func (m *Manager) streamHandler(name string, stream func() stream) func(context.Context, hostCall) (any, error) {
+	return func(ctx context.Context, call hostCall) (any, error) {
+		host, s := stream(), call.session
+		if call.operation == "open" {
+			channel, err := host.open(ctx, call.params, s)
+			if err != nil {
 				return nil, err
 			}
-			if _, err := s.device(p.DeviceID); err != nil {
+			s.open(name, channel, func(ctx context.Context) error { return host.close(ctx, channel) })
+			return map[string]string{"channel_id": channel}, nil
+		}
+		// Read, write and close take the same parameters on every stream.
+		var p struct {
+			ChannelID string `json:"channel_id"`
+			MaxBytes  int    `json:"max_bytes"`
+			TimeoutMS int    `json:"timeout_ms"`
+			Data      string `json:"data"`
+		}
+		if err := decode(call.params, &p); err != nil {
+			return nil, err
+		}
+		if !s.owns(name, p.ChannelID) {
+			return nil, domain.NewError(domain.CodePermission, "driver does not own %s channel %q", host.name, p.ChannelID)
+		}
+		switch call.operation {
+		case "read":
+			if p.MaxBytes < 1 || p.MaxBytes > 65535 {
+				return nil, domain.NewError(domain.CodeUsage, "max_bytes must be between 1 and 65535")
+			}
+			readCtx, cancel, err := readContext(ctx, p.TimeoutMS)
+			if err != nil {
 				return nil, err
 			}
-			deviceID = p.DeviceID
-			channel, err = m.rfcomm.OpenRFCOMM(ctx, deviceID, p.ServiceUUID)
-		} else {
-			var p protocol.L2CAPOpenParams
-			if err := decode(params, &p); err != nil {
+			defer cancel()
+			data, err := host.read(readCtx, p.ChannelID, p.MaxBytes)
+			if err != nil {
 				return nil, err
 			}
-			if _, err := s.device(p.DeviceID); err != nil {
+			return map[string]string{"data": hex.EncodeToString(data)}, nil
+		case "write":
+			data, err := hex.DecodeString(p.Data)
+			if err != nil {
+				return nil, domain.NewError(domain.CodeUsage, "invalid hexadecimal %s data", host.name)
+			}
+			written, err := host.write(ctx, p.ChannelID, data)
+			if err != nil {
 				return nil, err
 			}
-			deviceID = p.DeviceID
-			channel, err = m.host.OpenL2CAP(ctx, deviceID, p.PSM)
+			return map[string]int{"written": written}, nil
+		case "close":
+			if err := host.close(ctx, p.ChannelID); err != nil {
+				return nil, err
+			}
+			s.closed(name, p.ChannelID)
+			return map[string]bool{"closed": true}, nil
 		}
-		if err != nil {
-			return nil, err
-		}
-		s.channels[channelKey{transport, channel}] = true
-		return map[string]string{"channel_id": channel}, nil
+		return nil, domain.NewError(domain.CodeUnsupported, "unsupported host method %q", name+"."+call.operation)
 	}
-	// Read, write and close take the same parameters on both transports.
-	var p struct {
-		ChannelID string `json:"channel_id"`
-		MaxBytes  int    `json:"max_bytes"`
-		TimeoutMS int    `json:"timeout_ms"`
-		Data      string `json:"data"`
-	}
-	if err := decode(params, &p); err != nil {
-		return nil, err
-	}
-	key := channelKey{transport, p.ChannelID}
-	if !s.channels[key] {
-		return nil, domain.NewError(domain.CodePermission, "driver does not own %s channel %q", host.name, p.ChannelID)
-	}
-	switch operation {
-	case "read":
-		if p.MaxBytes < 1 || p.MaxBytes > 65535 {
-			return nil, domain.NewError(domain.CodeUsage, "max_bytes must be between 1 and 65535")
-		}
-		readCtx, cancel, err := readContext(ctx, p.TimeoutMS)
-		if err != nil {
-			return nil, err
-		}
-		defer cancel()
-		data, err := host.read(readCtx, p.ChannelID, p.MaxBytes)
-		if err != nil {
-			return nil, err
-		}
-		return map[string]string{"data": hex.EncodeToString(data)}, nil
-	case "write":
-		data, err := hex.DecodeString(p.Data)
-		if err != nil {
-			return nil, domain.NewError(domain.CodeUsage, "invalid hexadecimal %s data", host.name)
-		}
-		written, err := host.write(ctx, p.ChannelID, data)
-		if err != nil {
-			return nil, err
-		}
-		return map[string]int{"written": written}, nil
-	case "close":
-		if err := host.close(ctx, p.ChannelID); err != nil {
-			return nil, err
-		}
-		delete(s.channels, key)
-		return map[string]bool{"closed": true}, nil
-	}
-	return nil, domain.NewError(domain.CodeUnsupported, "unsupported host method %q", transport+"."+operation)
 }
 
-func (m *Manager) handleHID(ctx context.Context, operation string, params json.RawMessage, s *hostSession) (any, error) {
+func (m *Manager) handleHID(ctx context.Context, call hostCall) (any, error) {
+	operation, params, s := call.operation, call.params, call.session
 	if operation == "open" {
 		var p protocol.HIDOpenParams
 		if err := decode(params, &p); err != nil {
@@ -316,7 +355,7 @@ func (m *Manager) handleHID(ctx context.Context, operation string, params json.R
 		if err != nil {
 			return nil, err
 		}
-		s.hid[collection.HandleID] = true
+		s.open("hid", collection.HandleID, func(ctx context.Context) error { return m.hid.CloseHID(ctx, collection.HandleID) })
 		return collection, nil
 	}
 	var p struct {
@@ -327,7 +366,7 @@ func (m *Manager) handleHID(ctx context.Context, operation string, params json.R
 	if err := decode(params, &p); err != nil {
 		return nil, err
 	}
-	if !s.hid[p.HandleID] {
+	if !s.owns("hid", p.HandleID) {
 		return nil, domain.NewError(domain.CodePermission, "driver does not own HID handle %q", p.HandleID)
 	}
 	switch operation {
@@ -352,13 +391,14 @@ func (m *Manager) handleHID(ctx context.Context, operation string, params json.R
 		if err := m.hid.CloseHID(ctx, p.HandleID); err != nil {
 			return nil, err
 		}
-		delete(s.hid, p.HandleID)
+		s.closed("hid", p.HandleID)
 		return map[string]bool{"closed": true}, nil
 	}
 	return nil, domain.NewError(domain.CodeUnsupported, "unsupported host method %q", "hid."+operation)
 }
 
-func (m *Manager) handleStorage(driver protocol.Manifest, operation string, params json.RawMessage) (any, error) {
+func (m *Manager) handleStorage(_ context.Context, call hostCall) (any, error) {
+	driver, operation, params := call.driver, call.operation, call.params
 	switch operation {
 	case "get":
 		var p protocol.StorageGetParams
@@ -408,10 +448,12 @@ func (m *Manager) gattConnection(ctx context.Context, s *hostSession, deviceID s
 		return nil, err
 	}
 	s.gatt[deviceID] = conn
+	s.open("gatt-connection", deviceID, func(context.Context) error { return conn.Close() })
 	return conn, nil
 }
 
-func (m *Manager) handleGATT(ctx context.Context, operation string, params json.RawMessage, s *hostSession) (any, error) {
+func (m *Manager) handleGATT(ctx context.Context, call hostCall) (any, error) {
+	operation, params, s := call.operation, call.params, call.session
 	switch operation {
 	case "services":
 		var p protocol.GATTServicesParams
@@ -452,6 +494,7 @@ func (m *Manager) handleGATT(ctx context.Context, operation string, params json.
 		s.next++
 		id := "gatt-" + strconv.Itoa(s.next)
 		s.subscriptions[id] = sub
+		s.open("gatt-subscription", id, func(context.Context) error { stop(); return nil })
 		return map[string]string{"subscription_id": id}, nil
 	case "write":
 		var p protocol.GATTWriteParams
@@ -503,6 +546,7 @@ func (m *Manager) handleGATT(ctx context.Context, operation string, params json.
 		}
 		sub.stop()
 		delete(s.subscriptions, p.SubscriptionID)
+		s.closed("gatt-subscription", p.SubscriptionID)
 		return map[string]bool{"unsubscribed": true}, nil
 	}
 	return nil, domain.NewError(domain.CodeUnsupported, "unsupported host method %q", "gatt."+operation)

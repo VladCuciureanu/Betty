@@ -200,3 +200,30 @@ func TestChannelsWithTheSameIDOnTwoTransportsStayApart(t *testing.T) {
 		t.Fatalf("err=%v", err)
 	}
 }
+
+func TestASessionReleasesWhatTheDriverLeftOpenNewestFirst(t *testing.T) {
+	s := newHostSession(nil)
+	var released []string
+	for _, r := range []resource{{"gatt-connection", "device"}, {"gatt-subscription", "gatt-1"}, {"l2cap", "c1"}, {"hid", "h1"}} {
+		s.open(r.namespace, r.id, func(context.Context) error {
+			released = append(released, r.namespace)
+			return nil
+		})
+	}
+	s.closed("l2cap", "c1") // the driver closed it itself
+	(&Manager{}).closeSession(s)
+	if strings.Join(released, ",") != "hid,gatt-subscription,gatt-connection" {
+		t.Fatalf("released %v", released)
+	}
+}
+
+func TestEveryHostNamespaceNeedsAPermission(t *testing.T) {
+	for name, permission := range hostPermissions {
+		if permission == "" {
+			t.Errorf("%s has no permission", name)
+		}
+	}
+	if len(hostPermissions) != 5 {
+		t.Fatalf("namespaces %v", hostPermissions)
+	}
+}
