@@ -22,7 +22,7 @@ func TestACapabilityThatNeedsAConnectionIsRefusedWhileDisconnected(t *testing.T)
 	h := newHarness()
 	h.backend.known = []domain.Device{headphones(false)}
 	code := h.run("--json", "get", "Headphones", "battery")
-	if code != domain.ExitCode(domain.NewError(domain.CodeDisconnected, "")) || h.errorCode(t) != domain.CodeDisconnected {
+	if code != exitCode(domain.NewError(domain.CodeDisconnected, "")) || h.errorCode(t) != domain.CodeDisconnected {
 		t.Fatalf("exit %d, stderr %s", code, h.stderr.String())
 	}
 	if !strings.Contains(h.stderr.String(), "reading battery needs Headphones to be connected over Bluetooth") {

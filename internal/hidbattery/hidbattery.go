@@ -5,11 +5,8 @@ package hidbattery
 
 import (
 	"context"
-	"encoding/json"
 	"io"
-	"strings"
 
-	protocol "github.com/vladcuciureanu/betty/driver"
 	"github.com/vladcuciureanu/betty/internal/domain"
 )
 
@@ -25,30 +22,30 @@ type Observation struct {
 	Source string `json:"source"`
 }
 
-// value is the battery property for the observation, and false when a
-// level is out of range.
-func (o Observation) value() (protocol.BatteryValue, bool) {
-	valid := func(level int) bool { return level >= 0 && level <= 100 }
+// Reading is the observation as a domain battery reading.
+func (o Observation) Reading() domain.BatteryReading {
 	if o.Left == nil && o.Right == nil && o.Case == nil {
-		if !valid(o.Percentage) {
-			return protocol.BatteryValue{}, false
-		}
-		return protocol.SingleBattery(protocol.BatteryComponent{Level: o.Percentage}), true
+		return domain.BatteryReading{Address: o.Address, Battery: domain.SingleBattery(o.Percentage)}
 	}
-	var value protocol.BatteryValue
+	var battery domain.Battery
 	for _, part := range []struct {
 		level *int
-		into  **protocol.BatteryComponent
-	}{{o.Left, &value.Left}, {o.Right, &value.Right}, {o.Case, &value.Case}} {
-		if part.level == nil {
-			continue
+		into  **domain.BatteryPart
+	}{{o.Left, &battery.Left}, {o.Right, &battery.Right}, {o.Case, &battery.Case}} {
+		if part.level != nil {
+			*part.into = &domain.BatteryPart{Level: *part.level}
 		}
-		if !valid(*part.level) {
-			return protocol.BatteryValue{}, false
-		}
-		*part.into = &protocol.BatteryComponent{Level: *part.level}
 	}
-	return value, true
+	return domain.BatteryReading{Address: o.Address, Battery: battery}
+}
+
+// Readings converts observations to domain battery readings.
+func Readings(observations []Observation) []domain.BatteryReading {
+	out := make([]domain.BatteryReading, len(observations))
+	for i, o := range observations {
+		out[i] = o.Reading()
+	}
+	return out
 }
 
 type Provider interface {
@@ -75,69 +72,4 @@ func ServeHelper(args []string, stdout io.Writer) bool {
 	}
 	helperEnabled = true
 	return false
-}
-
-// Apply attaches observations only through an exact normalized endpoint
-// address. Display names are deliberately never used for correlation.
-func Apply(devices []domain.Device, observations []Observation) []domain.Device {
-	byAddress := map[string]Observation{}
-	ambiguous := map[string]bool{}
-	for _, observation := range observations {
-		address := normalizeAddress(observation.Address)
-		if _, valid := observation.value(); address == "" || !valid {
-			continue
-		}
-		if _, exists := byAddress[address]; exists {
-			ambiguous[address] = true
-		}
-		byAddress[address] = observation
-	}
-	for i := range devices {
-		if _, exists := devices[i].Properties["battery"]; exists {
-			continue
-		}
-		var observation Observation
-		matched := false
-		for _, endpoint := range devices[i].Endpoints {
-			address := normalizeAddress(endpoint.Address)
-			candidate, exists := byAddress[address]
-			if !exists || ambiguous[address] {
-				continue
-			}
-			if matched && normalizeAddress(observation.Address) != address {
-				matched = false
-				break
-			}
-			observation, matched = candidate, true
-		}
-		if !matched {
-			continue
-		}
-		if devices[i].Properties == nil {
-			devices[i].Properties = map[string]domain.Property{}
-		}
-		if devices[i].Capabilities == nil {
-			devices[i].Capabilities = map[string]domain.DeviceCapability{}
-		}
-		value, _ := observation.value()
-		raw, _ := json.Marshal(value)
-		devices[i].Properties["battery"] = domain.Property{Value: raw, Unit: "%", Display: value.Display()}
-		devices[i].Capabilities["battery"] = domain.DeviceCapability{Status: "available", Kind: "battery", Readable: true}
-	}
-	return devices
-}
-
-func normalizeAddress(address string) string {
-	address = strings.ToLower(strings.TrimSpace(address))
-	address = strings.ReplaceAll(address, ":", "")
-	address = strings.ReplaceAll(address, "-", "")
-	if len(address) != 12 {
-		return ""
-	}
-	for _, value := range address {
-		if !strings.ContainsRune("0123456789abcdef", value) {
-			return ""
-		}
-	}
-	return address
 }

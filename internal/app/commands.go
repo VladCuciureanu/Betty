@@ -47,7 +47,7 @@ func (a *application) list(ctx context.Context, _ []string) error {
 
 func (a *application) inspect(ctx context.Context, args []string) error {
 	return a.withDevice(ctx, args[0], func(_ []domain.Device, d domain.Device) error {
-		if address, ok := bleAddress(d); ok {
+		if address, ok := d.BLEAddress(); ok {
 			information, err := a.ble.DeviceInformation(ctx, address)
 			if err != nil {
 				a.render.Debugf("reading Device Information from %s failed: %v", d.ID, err)

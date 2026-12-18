@@ -47,7 +47,7 @@ func TestBackendFailuresKeepTheirCategoryOnEveryCommand(t *testing.T) {
 				h.backend.mutationErr = failure
 			}
 			got := h.run(append([]string{"--json"}, args...)...)
-			if got != domain.ExitCode(failure) || h.errorCode(t) != code {
+			if got != exitCode(failure) || h.errorCode(t) != code {
 				t.Errorf("%s from %v: exit %d, stderr %s", code, args, got, h.stderr.String())
 			}
 		}
@@ -74,7 +74,7 @@ func TestABackendThatBlocksEndsAtTheDeadlineAsATimeout(t *testing.T) {
 	if elapsed := time.Since(started); elapsed > 3*time.Second {
 		t.Fatalf("pair took %s after a 200ms timeout", elapsed)
 	}
-	if code != domain.ExitCode(domain.NewError(domain.CodeTimeout, "")) || !strings.Contains(stderr.String(), `"code":"timeout"`) || !strings.Contains(stderr.String(), "--timeout") {
+	if code != exitCode(domain.NewError(domain.CodeTimeout, "")) || !strings.Contains(stderr.String(), `"code":"timeout"`) || !strings.Contains(stderr.String(), "--timeout") {
 		t.Fatalf("exit %d, stderr %s", code, stderr.String())
 	}
 }
@@ -84,7 +84,7 @@ func TestADroppedLinkEndsAGATTWatchWithDisconnected(t *testing.T) {
 	h.backend.known = []domain.Device{bleDevice("AA:BB:CC:DD:EE:01", "Sensor")}
 	h.ble.watchErr = domain.NewError(domain.CodeDisconnected, "BLE device disconnected")
 	code := h.run("--json", "gatt", "Sensor", "watch", "2a37")
-	if code != domain.ExitCode(h.ble.watchErr) || h.errorCode(t) != domain.CodeDisconnected {
+	if code != exitCode(h.ble.watchErr) || h.errorCode(t) != domain.CodeDisconnected {
 		t.Fatalf("exit %d, stderr %s", code, h.stderr.String())
 	}
 }

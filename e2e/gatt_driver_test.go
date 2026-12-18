@@ -100,7 +100,7 @@ func TestADroppedLinkEndsADriversGATTWait(t *testing.T) {
 	p.do(map[string]any{"cmd": "drop", "device": 0})
 	select {
 	case r := <-done:
-		if want := domain.ExitCode(domain.NewError(domain.CodeDisconnected, "")); r.code != want {
+		if want := exitCode(domain.NewError(domain.CodeDisconnected, "")); r.code != want {
 			t.Fatalf("exit %d, want %d (device_disconnected)\n%s", r.code, want, r.stderr)
 		}
 	case <-time.After(20 * time.Second):

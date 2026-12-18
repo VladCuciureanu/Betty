@@ -218,7 +218,7 @@ func TestGetScansWhenTheKnownDeviceLacksABLEEndpoint(t *testing.T) {
 func TestDuplicateExactNamesAreAmbiguous(t *testing.T) {
 	h := newHarness()
 	h.backend.known = []domain.Device{classicDevice("os:1", "Keyboard", "AA:BB:CC:DD:EE:03"), classicDevice("os:2", "Keyboard", "AA:BB:CC:DD:EE:04")}
-	if code := h.run("connect", "Keyboard"); code != domain.ExitCode(domain.NewError(domain.CodeAmbiguous, "")) {
+	if code := h.run("connect", "Keyboard"); code != exitCode(domain.NewError(domain.CodeAmbiguous, "")) {
 		t.Fatalf("code=%d", code)
 	}
 	if !strings.Contains(h.stderr.String(), "os:1") || !strings.Contains(h.stderr.String(), "os:2") {
@@ -322,7 +322,7 @@ func TestStandardDeviceInformationProperty(t *testing.T) {
 func TestUnknownPropertyWithoutDriversNeedsADriver(t *testing.T) {
 	h := newHarness()
 	h.backend.known = []domain.Device{bleDevice("AA:BB:CC:DD:EE:01", "Sensor")}
-	if code := h.run("--json", "get", "Sensor", "noise_control"); code != domain.ExitCode(domain.NewError(domain.CodeDriverRequired, "")) {
+	if code := h.run("--json", "get", "Sensor", "noise_control"); code != exitCode(domain.NewError(domain.CodeDriverRequired, "")) {
 		t.Fatalf("code=%d", code)
 	}
 	if h.errorCode(t) != domain.CodeDriverRequired {
@@ -333,7 +333,7 @@ func TestUnknownPropertyWithoutDriversNeedsADriver(t *testing.T) {
 func TestBackendErrorsKeepTheirCategory(t *testing.T) {
 	h := newHarness()
 	h.backend.err = domain.NewError(domain.CodePermission, "Bluetooth permission denied")
-	if code := h.run("--json", "list"); code != domain.ExitCode(h.backend.err) || h.errorCode(t) != domain.CodePermission {
+	if code := h.run("--json", "list"); code != exitCode(h.backend.err) || h.errorCode(t) != domain.CodePermission {
 		t.Fatalf("code=%d stderr=%s", code, h.stderr.String())
 	}
 }
@@ -486,7 +486,7 @@ func TestClassifyContextError(t *testing.T) {
 		t.Fatalf("a coded error was replaced: %v", got)
 	}
 	cancel()
-	if got := classifyContextError(errors.New("read failed"), interrupted, time.Second); domain.AsError(got).Code != domain.CodeCanceled || domain.ExitCode(got) != 130 {
+	if got := classifyContextError(errors.New("read failed"), interrupted, time.Second); domain.AsError(got).Code != domain.CodeCanceled || exitCode(got) != 130 {
 		t.Fatalf("interrupt: %v", got)
 	}
 }

@@ -15,7 +15,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/vladcuciureanu/betty/internal/resolver"
+	"github.com/vladcuciureanu/betty/internal/domain"
 )
 
 // Report is what system_profiler knows about paired Bluetooth devices.
@@ -49,7 +49,7 @@ type Battery struct {
 
 // Find returns the device with address, in any common spelling.
 func (r Report) Find(address string) (Device, bool) {
-	address = resolver.NormalizeAddress(address)
+	address = domain.NormalizeAddress(address)
 	if address == "" {
 		return Device{}, false
 	}
@@ -92,7 +92,7 @@ func Parse(data []byte) (Report, error) {
 }
 
 func parseDevice(name string, props map[string]any, connected bool) (Device, bool) {
-	address := resolver.NormalizeAddress(text(props["device_address"]))
+	address := domain.NormalizeAddress(text(props["device_address"]))
 	if address == "" {
 		return Device{}, false
 	}

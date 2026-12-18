@@ -65,7 +65,7 @@ func TestUnknownCommandIsAUsageErrorWithASuggestion(t *testing.T) {
 	h := newHarness()
 	connected := false
 	code := run([]string{"lsit"}, &h.stdout, &h.stderr, "test", func(*application) { connected = true })
-	if code != domain.ExitCode(domain.NewError(domain.CodeUsage, "")) || !strings.Contains(h.stderr.String(), `did you mean "list"`) {
+	if code != exitCode(domain.NewError(domain.CodeUsage, "")) || !strings.Contains(h.stderr.String(), `did you mean "list"`) {
 		t.Fatalf("code=%d stderr=%q", code, h.stderr.String())
 	}
 	if connected {
@@ -106,53 +106,6 @@ func TestPairWaitsLongerForAPerson(t *testing.T) {
 		if got := (&application{opts: o}).commandTimeout(pair); got != o.timeout {
 			t.Fatalf("opts=%+v timeout=%s", o, got)
 		}
-	}
-}
-
-func TestPropertyInputValidatesTypeAndRange(t *testing.T) {
-	minimum, maximum, step := -10.0, 20.0, 2.0
-	capability := domain.DeviceCapability{Kind: domain.KindInteger, Minimum: &minimum, Maximum: &maximum, Step: &step}
-	for input, want := range map[string]string{"12": "12", "-4": "-4"} {
-		if value, err := propertyInput(capability, "level", input); err != nil || string(value) != want {
-			t.Fatalf("%s: value=%s err=%v", input, value, err)
-		}
-	}
-	for _, input := range []string{"21", "-12", "3", "loud"} {
-		if _, err := propertyInput(capability, "level", input); domain.AsError(err).Code != domain.CodeUsage {
-			t.Fatalf("%s: err=%v", input, err)
-		}
-	}
-	noMinimum := domain.DeviceCapability{Kind: domain.KindInteger, Step: &step}
-	if _, err := propertyInput(noMinimum, "level", "-4"); err != nil {
-		t.Fatalf("a negative multiple of the step was rejected: %v", err)
-	}
-	enum := domain.DeviceCapability{Kind: domain.KindEnum, Values: []string{"off", "anc"}}
-	if value, err := propertyInput(enum, "noise_control", "anc"); err != nil || string(value) != `"anc"` {
-		t.Fatalf("value=%s err=%v", value, err)
-	}
-}
-
-func TestMergeJoinsEndpointsThatShareAnAddress(t *testing.T) {
-	devices := mergeDevices(
-		[]domain.Device{classicDevice("windows:04:E4", `55" OLED`, "02:AB:CD:EF:01:02")},
-		[]domain.Device{bleDevice("02:AB:CD:EF:01:02", `55" OLED`), bleDevice("02:AB:CD:EF:01:03", "02:AB:CD:EF:01:03")},
-	)
-	if len(devices) != 2 || devices[0].ID != "windows:04:E4" || len(devices[0].Endpoints) != 2 {
-		t.Fatalf("devices=%+v", devices)
-	}
-}
-
-func TestMergeNeverUsesTheNameAsIdentity(t *testing.T) {
-	devices := mergeDevices([]domain.Device{bleDevice("AA:AA:AA:AA:AA:AA", "Fridge")}, []domain.Device{bleDevice("BB:BB:BB:BB:BB:BB", "Fridge")})
-	if len(devices) != 2 {
-		t.Fatalf("merged distinct same-name devices: %+v", devices)
-	}
-}
-
-func TestMergePrefersARealNameOverAnAddress(t *testing.T) {
-	devices := mergeDevices([]domain.Device{bleDevice("AA:AA:AA:AA:AA:AA", "AA:AA:AA:AA:AA:AA")}, []domain.Device{bleDevice("AA:AA:AA:AA:AA:AA", "Heart Rate")})
-	if len(devices) != 1 || devices[0].Name != "Heart Rate" {
-		t.Fatalf("devices=%+v", devices)
 	}
 }
 

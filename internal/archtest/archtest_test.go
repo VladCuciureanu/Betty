@@ -74,7 +74,6 @@ var pending = map[string]bool{
 	"internal/hidbattery":  true,
 	"internal/l2cap":       true,
 	"internal/output":      true,
-	"internal/resolver":    true,
 	"internal/rfcomm":      true,
 	"internal/sysprofiler": true,
 }
