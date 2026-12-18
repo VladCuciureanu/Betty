@@ -10,15 +10,17 @@ data is linked into the base `bt` binary.
 | --- | --- | --- | --- |
 | `battery` | Available | one percentage, or left/right/case percentages, including charging state when reported | A recognized Continuity advertisement for an estimated reading, or keys/AAP transport for an exact reading |
 | `noise_control` | Implemented, validation-gated | `off`, `anc`, `transparency`; `adaptive` only for profiles known to support it | Connected ANC-capable device and AAP transport; Linux only |
-| `heart_rate` | Planned | beats per minute | Powerbeats Pro 2 in its fitness-equipment pairing mode; standard GATT path still needs hardware validation |
 
 Noise-control reads and writes are disabled in normal use until the model and
 transport have Betty-native hardware evidence. Maintainers can expose the
-implementation for same-state validation with:
+implementation for same-state validation by building a validation driver,
+which ordinary installs never are:
 
 ```console
-BETTY_VALIDATE_APPLE_AUDIO_CONTROLS=1 bt get "AirPods Pro" noise_control
-BETTY_VALIDATE_APPLE_AUDIO_CONTROLS=1 bt set "AirPods Pro" noise_control anc
+go build -tags validatecontrols -o bt-driver-apple-audio .
+bt driver upgrade ./bt-driver-apple-audio
+bt get "AirPods Pro" noise_control
+bt set "AirPods Pro" noise_control anc
 ```
 
 A write is not considered successful when bytes are merely accepted by the
@@ -128,7 +130,8 @@ go build -o bt-driver-apple-audio .
 ./bt-driver-apple-audio --manifest
 ```
 
-With Betty and explicitly selected disposable hardware:
+With Betty, a driver built with `-tags validatecontrols`, and explicitly
+selected disposable hardware:
 
 ```console
 PATH="$PWD:$PATH" BETTY_BINARY=/path/to/bt \

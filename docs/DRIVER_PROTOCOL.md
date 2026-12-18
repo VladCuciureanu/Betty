@@ -272,7 +272,9 @@ driver's stdin or killing it, and runs each watch on its own process.
 
 A driver that can't watch the property responds with no enrichments, or with
 `unsupported` for a method it doesn't know, before sending any event; Betty
-then asks the next driver, and polls `get` when none takes the watch.
+then asks the next driver, and polls `get` when none takes the watch. A
+driver that sends neither an event nor a response within 5 seconds is stopped
+and counts as declining.
 
 ## 6. Responses to Betty
 
@@ -392,8 +394,11 @@ Name genuinely vendor-specific properties `<vendor>.<name>`, for example
 Betty project rather than invented by individual drivers.
 
 Report a capability as `planned` until it is implemented and validated on real
-hardware. Never return an estimate when an exact value was requested and is
-unavailable; return an error instead.
+hardware. When an exact value is unavailable, a driver MAY return an estimate
+it already has, marked `estimated` with its `resolution`, and `correlated` when
+it was read from a nearby endpoint; Betty prefers any exact reading of the
+same property over it. A driver MUST NOT present an estimate as exact; with
+no value at all, it returns an error.
 
 ## 8. Host calls
 
@@ -483,6 +488,7 @@ GATT calls:
 | `authentication_failed` | Pairing or protocol authentication failed. | 8 |
 | `interaction_required` | The user must act, for example on an OS prompt. | 8 |
 | `timeout` | The device did not answer in time. Retryable. | 9 |
+| `canceled` | The command was interrupted. Betty sends it for a host call it stopped; pass it on. | 130 |
 | `internal` | A driver bug or anything else. | 1 |
 
 When a host call fails, propagate its `error_code` unless you have a more

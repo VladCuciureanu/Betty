@@ -14,6 +14,7 @@ import (
 )
 
 type linuxHost struct {
+	btsock.Adapter
 	channels *btsock.Channels
 }
 
@@ -27,6 +28,10 @@ func (h *linuxHost) OpenL2CAP(ctx context.Context, deviceID string, psm uint16) 
 	fd, err := unix.Socket(unix.AF_BLUETOOTH, unix.SOCK_SEQPACKET|unix.SOCK_NONBLOCK|unix.SOCK_CLOEXEC, unix.BTPROTO_L2CAP)
 	if err != nil {
 		return "", btsock.Error("open L2CAP socket", err)
+	}
+	if err := h.BindL2CAP(fd); err != nil {
+		_ = unix.Close(fd)
+		return "", err
 	}
 	// unix.SockaddrL2 takes the address in display order.
 	if err := btsock.Connect(ctx, fd, &unix.SockaddrL2{PSM: psm, Addr: address}); err != nil {

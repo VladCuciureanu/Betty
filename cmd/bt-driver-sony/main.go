@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 
 	protocol "github.com/vladcuciureanu/betty/driver"
@@ -36,7 +35,7 @@ func get(host *protocol.Session, request protocol.PropertyRequest) (*protocol.En
 	case "battery":
 		return getBattery(host, request.Device)
 	case "noise_control", "transparency_level":
-		if sonyControlValidationEnabled() {
+		if validateControls {
 			return controlProperty(host, request, false)
 		}
 	}
@@ -46,15 +45,11 @@ func get(host *protocol.Session, request protocol.PropertyRequest) (*protocol.En
 func set(host *protocol.Session, request protocol.PropertyRequest) (*protocol.Enrichment, error) {
 	switch request.Property {
 	case "noise_control", "transparency_level":
-		if sonyControlValidationEnabled() {
+		if validateControls {
 			return controlProperty(host, request, true)
 		}
 	}
 	return nil, nil
-}
-
-func sonyControlValidationEnabled() bool {
-	return os.Getenv("BETTY_VALIDATE_SONY_CONTROLS") == "1"
 }
 
 func controlProperty(host *protocol.Session, request protocol.PropertyRequest, write bool) (*protocol.Enrichment, error) {
@@ -244,16 +239,14 @@ func knownSonyModel(name string) string {
 }
 
 func sonyCapabilities(protocolVersion sonyProtocol) map[string]protocol.Capability {
-	reason := "Sony control messages are not enabled until current-state reads and hardware-verified writes are implemented"
+	reason := "Sony controls stay planned until each model's reads and writes are validated on real hardware"
 	minimum, maximum, step := 1.0, 20.0, 1.0
 	capabilities := map[string]protocol.Capability{
 		"battery":            batteryCapability(protocolVersion),
 		"noise_control":      {Status: protocol.StatusPlanned, Kind: protocol.KindEnum, Readable: true, Writable: true, Values: []string{"off", "anc", "transparency"}, Reason: reason},
 		"transparency_level": {Status: protocol.StatusPlanned, Kind: protocol.KindInteger, Readable: true, Writable: true, Minimum: &minimum, Maximum: &maximum, Step: &step, Reason: reason},
-		"equalizer":          {Status: protocol.StatusPlanned, Kind: protocol.KindEnum, Readable: true, Writable: true, Reason: reason},
 	}
 	if protocolVersion == protocolV2 || protocolVersion == protocolUnknown {
-		capabilities["dsee"] = protocol.Capability{Status: protocol.StatusPlanned, Kind: protocol.KindBoolean, Readable: true, Writable: true, Values: []string{"off", "on"}, Reason: reason}
 		capabilities["sony.speak_to_chat"] = protocol.Capability{Status: protocol.StatusPlanned, Kind: protocol.KindBoolean, Readable: true, Writable: true, Values: []string{"off", "on"}, Reason: reason}
 	}
 	// Everything goes over the RFCOMM session, which needs the headphones
@@ -281,7 +274,7 @@ func batteryCapability(protocolVersion sonyProtocol) protocol.Capability {
 func sonyCapabilitiesFor(model string, protocolVersion sonyProtocol) map[string]protocol.Capability {
 	capabilities := sonyCapabilities(protocolVersion)
 	layout, supported := sonyNoiseLayoutForModel(model)
-	if !sonyControlValidationEnabled() || protocolVersion != protocolV2 || !supported {
+	if !validateControls || protocolVersion != protocolV2 || !supported {
 		return capabilities
 	}
 	noise := capabilities["noise_control"]

@@ -364,3 +364,66 @@ func TestAScanKeepsTheSystemsExactBatteryOverADriversEstimate(t *testing.T) {
 		t.Fatalf("battery=%+v", battery)
 	}
 }
+
+// slowGATT never answers for the address slow, and reads 50% elsewhere.
+type slowGATT struct {
+	app.GATT
+	slow string
+}
+
+func (g slowGATT) Read(ctx context.Context, address, _ string) ([]byte, error) {
+	if address == g.slow {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return []byte{50}, nil
+}
+
+func TestGetAllKeepsWhatItReadWhenTheLastDeviceRunsOutOfTime(t *testing.T) {
+	quick := buds()
+	slow := domain.Device{ID: "ble:slow", Name: "Slow", Endpoints: []domain.Endpoint{{ID: "AA:BB:CC:DD:EE:09", Address: "AA:BB:CC:DD:EE:09", Transport: domain.TransportBLE}}}
+	service := app.New(app.Ports{Radio: &radio{devices: []domain.Device{quick, slow}}, GATT: slowGATT{slow: "AA:BB:CC:DD:EE:09"}})
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	outcomes, err := service.GetPropertyAll(ctx, "battery")
+	if err != nil || len(outcomes) != 2 {
+		t.Fatalf("outcomes=%+v err=%v", outcomes, err)
+	}
+	if outcomes[0].Err != nil || outcomes[1].Err == nil || outcomes[1].Err.Code != domain.CodeTimeout {
+		t.Fatalf("outcomes=%+v, %+v", outcomes[0], outcomes[1].Err)
+	}
+}
+
+// lateRadio lists no devices until its third List.
+type lateRadio struct {
+	radio
+	mu    sync.Mutex
+	lists int
+}
+
+func (r *lateRadio) List(ctx context.Context) ([]domain.Device, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.lists++; r.lists < 3 {
+		return nil, nil
+	}
+	return r.radio.List(ctx)
+}
+func (r *lateRadio) Scan(ctx context.Context) ([]domain.Device, error) { return r.List(ctx) }
+
+func TestAWatchWithDriversWaitsForADeviceThatIsNotThereYet(t *testing.T) {
+	f := newFixture(true)
+	f.gatt.battery = []byte{70}
+	late := &lateRadio{radio: radio{devices: []domain.Device{buds()}}}
+	service := app.New(app.Ports{Radio: late, GATT: f.gatt, Drivers: f.drivers, Registry: f.drivers})
+	ctx, cancel := context.WithCancel(f.ctx(t))
+	var got []app.PropertyEvent
+	err := service.WatchProperty(ctx, "Buds", "battery", app.WatchOptions{Interval: time.Millisecond, ReadTimeout: time.Second}, func(e app.PropertyEvent) error {
+		got = append(got, e)
+		cancel()
+		return nil
+	})
+	if err != nil || len(got) != 1 || !got[0].Value.Equal(domain.BatteryValue(domain.SingleBattery(70))) {
+		t.Fatalf("events=%+v err=%v", got, err)
+	}
+}

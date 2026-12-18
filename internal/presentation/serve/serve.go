@@ -98,7 +98,7 @@ type session struct {
 
 	mu       sync.Mutex
 	requests map[string]context.CancelFunc
-	queues   map[string]chan struct{}
+	queues   map[string]*deviceQueue
 	running  sync.WaitGroup
 }
 
@@ -111,7 +111,7 @@ func Run(ctx context.Context, service *app.Service, options Options) error {
 		options.Debugf = func(string, ...any) {}
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	s := &session{service: service, options: options, ctx: ctx, encoder: json.NewEncoder(options.Out), requests: map[string]context.CancelFunc{}, queues: map[string]chan struct{}{}}
+	s := &session{service: service, options: options, ctx: ctx, encoder: json.NewEncoder(options.Out), requests: map[string]context.CancelFunc{}, queues: map[string]*deviceQueue{}}
 	defer func() {
 		cancel()
 		s.running.Wait()
@@ -253,12 +253,15 @@ func (s *session) run(ctx context.Context, r request, p params) (any, []string, 
 		report.event = emit
 	}
 	ctx = app.WithReporter(ctx, report)
-	parent, timeout := ctx, time.Duration(0)
-	if !call.stream {
-		timeout = s.options.Timeout
-		if p.TimeoutMS > 0 {
-			timeout = time.Duration(p.TimeoutMS) * time.Millisecond
-		}
+	parent, timeout := ctx, s.options.Timeout
+	if p.TimeoutMS > 0 {
+		timeout = time.Duration(p.TimeoutMS) * time.Millisecond
+	}
+	// A subscription has no deadline: its timeout bounds each read.
+	readTimeout := timeout
+	if call.stream {
+		timeout = 0
+	} else {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
@@ -274,7 +277,8 @@ func (s *session) run(ctx context.Context, r request, p params) (any, []string, 
 	if p.IntervalMS > 0 {
 		interval = time.Duration(p.IntervalMS) * time.Millisecond
 	}
-	data, err := call.run(ctx, callContext{emit: emit, interval: interval, readTimeout: s.options.Timeout})
+	exclusive := func(ctx context.Context) (func(), error) { return s.queue(ctx, call.device) }
+	data, err := call.run(ctx, callContext{emit: emit, interval: interval, readTimeout: readTimeout, exclusive: exclusive})
 	if call.stream && parent.Err() != nil {
 		// Cancelling a subscription is how it ends.
 		err = nil
@@ -284,21 +288,41 @@ func (s *session) run(ctx context.Context, r request, p params) (any, []string, 
 	return data, report.warnings, app.ClassifyContextError(err, parent, timeout)
 }
 
+// deviceQueue lets one request at a time work on a device. users counts
+// the requests holding or waiting for it, so an idle queue is dropped.
+type deviceQueue struct {
+	slot  chan struct{}
+	users int
+}
+
 // queue waits until no other request is working on the device, so a
-// Bluetooth stack never sees two operations on one device at once.
+// Bluetooth stack never sees two operations on one device at once. Queries
+// that name the same known device share its queue.
 func (s *session) queue(ctx context.Context, device string) (func(), error) {
-	key := strings.ToLower(device)
+	key := s.service.DeviceKey(ctx, device)
 	s.mu.Lock()
 	q, ok := s.queues[key]
 	if !ok {
-		q = make(chan struct{}, 1)
+		q = &deviceQueue{slot: make(chan struct{}, 1)}
 		s.queues[key] = q
 	}
+	q.users++
 	s.mu.Unlock()
+	leave := func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if q.users--; q.users == 0 {
+			delete(s.queues, key)
+		}
+	}
 	select {
-	case q <- struct{}{}:
-		return func() { <-q }, nil
+	case q.slot <- struct{}{}:
+		return func() {
+			<-q.slot
+			leave()
+		}, nil
 	case <-ctx.Done():
+		leave()
 		return nil, ctx.Err()
 	}
 }
@@ -308,6 +332,9 @@ type callContext struct {
 	emit        func(any)
 	interval    time.Duration
 	readTimeout time.Duration
+	// exclusive holds the request's device queue, for a subscription's
+	// reads.
+	exclusive func(context.Context) (func(), error)
 }
 
 // call is the use case a request runs.
@@ -432,7 +459,7 @@ func (s *session) plan(method string, p params) (call, error) {
 			}}, nil
 		case p.Device != "" && p.Property != "":
 			return call{stream: true, device: p.Device, run: func(ctx context.Context, c callContext) (any, error) {
-				options := app.WatchOptions{Interval: c.interval, ReadTimeout: c.readTimeout}
+				options := app.WatchOptions{Interval: c.interval, ReadTimeout: c.readTimeout, Exclusive: c.exclusive}
 				return nil, svc.WatchProperty(ctx, p.Device, p.Property, options, func(e app.PropertyEvent) error {
 					c.emit(jsonapi.FromPropertyEvent(e))
 					return nil

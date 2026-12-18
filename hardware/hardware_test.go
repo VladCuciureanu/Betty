@@ -174,7 +174,7 @@ func TestGATTWatchCancellation(t *testing.T) {
 
 func TestSonyControlReadWriteReadback(t *testing.T) {
 	if os.Getenv("BETTY_VALIDATE_SONY_CONTROLS") != "1" {
-		t.Skip("set BETTY_VALIDATE_SONY_CONTROLS=1 for opt-in Sony control validation")
+		t.Skip("set BETTY_VALIDATE_SONY_CONTROLS=1, with a Sony driver built with -tags validatecontrols, for opt-in control validation")
 	}
 	device := os.Getenv("BETTY_HARDWARE_SONY")
 	if device == "" {
@@ -207,7 +207,7 @@ func TestSonyControlReadWriteReadback(t *testing.T) {
 
 func TestAppleAudioControlReadWriteReadback(t *testing.T) {
 	if os.Getenv("BETTY_VALIDATE_APPLE_AUDIO_CONTROLS") != "1" {
-		t.Skip("set BETTY_VALIDATE_APPLE_AUDIO_CONTROLS=1 for opt-in Apple Audio control validation")
+		t.Skip("set BETTY_VALIDATE_APPLE_AUDIO_CONTROLS=1, with an Apple Audio driver built with -tags validatecontrols, for opt-in control validation")
 	}
 	device := os.Getenv("BETTY_HARDWARE_APPLE_AUDIO")
 	if device == "" {

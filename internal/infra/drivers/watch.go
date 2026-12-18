@@ -6,6 +6,8 @@ import (
 	"errors"
 	"io"
 	"slices"
+	"sync/atomic"
+	"time"
 
 	protocol "github.com/vladcuciureanu/betty/driver"
 	"github.com/vladcuciureanu/betty/internal/domain"
@@ -63,9 +65,20 @@ func (m *Manager) watchOne(ctx context.Context, item protocol.Manifest, devices 
 	if err := p.encoder.Encode(request); err != nil {
 		return false, driverFailure(item, "write request: %v", err)
 	}
+	// A driver that takes the watch sends the current value at once; one
+	// that stays silent is stopped, so the watch passes on.
+	var silent atomic.Bool
+	firstEvent := time.AfterFunc(m.inspectBudget(), func() {
+		silent.Store(true)
+		_ = p.cmd.Process.Kill()
+	})
+	defer firstEvent.Stop()
 	handled := false
 	for {
 		raw, err := readMessage(p.reader, maxMessageSize)
+		if silent.Load() {
+			return false, driverFailure(item, "sent no event within %s of a watch", m.inspectBudget())
+		}
 		if errors.Is(err, io.EOF) {
 			if ctx.Err() != nil {
 				return handled, nil
@@ -93,6 +106,7 @@ func (m *Manager) watchOne(ctx context.Context, item protocol.Manifest, devices 
 			m.relayWarnings(ctx, item.ID, message.Enrichments)
 			devices = domain.ApplyEnrichments(devices, domainEnrichments(item.ID, message.Enrichments))
 			handled = true
+			firstEvent.Stop()
 			if err := onChange(devices); err != nil {
 				return true, err
 			}

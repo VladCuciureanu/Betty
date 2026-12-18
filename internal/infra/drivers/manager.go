@@ -4,8 +4,9 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"github.com/vladcuciureanu/betty/internal/app"
+	"errors"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	protocol "github.com/vladcuciureanu/betty/driver"
+	"github.com/vladcuciureanu/betty/internal/app"
 	"github.com/vladcuciureanu/betty/internal/domain"
 )
 
@@ -102,16 +104,24 @@ func (m *Manager) hostInfo() *protocol.HostInfo {
 	return info
 }
 
+// lazyHostInfo returns hostInfo, gathered once on first use, for the
+// requests of one command: asking a host can be slow, such as enumerating
+// devices on Windows.
+func (m *Manager) lazyHostInfo() func() *protocol.HostInfo {
+	return sync.OnceValue(m.hostInfo)
+}
+
 func (m *Manager) Inspect(ctx context.Context, devices []domain.Device) []domain.Device {
 	return m.InspectFor(ctx, devices, "scan")
 }
 func (m *Manager) InspectFor(ctx context.Context, devices []domain.Device, purpose string) []domain.Device {
 	installed, _ := m.List()
+	host := m.lazyHostInfo()
 	for _, item := range installed {
 		if !matchesAny(item.Match, devices) {
 			continue
 		}
-		response, err := m.call(ctx, item, protocol.Request{Protocol: protocol.Version, Type: protocol.TypeRequest, ID: "1", Method: protocol.MethodInspect, Purpose: purpose, Devices: wireDevices(devices), Host: m.hostInfo()}, m.inspectBudget())
+		response, err := m.call(ctx, item, protocol.Request{Protocol: protocol.Version, Type: protocol.TypeRequest, ID: "1", Method: protocol.MethodInspect, Purpose: purpose, Devices: wireDevices(devices), Host: host()}, m.inspectBudget())
 		if err != nil {
 			if m.OnInspectError != nil {
 				m.OnInspectError(ctx, item.ID, err)
@@ -147,11 +157,12 @@ func (m *Manager) Property(ctx context.Context, devices []domain.Device, method,
 	}
 	handled := false
 	var operationErr, declined error
+	host := m.lazyHostInfo()
 	for _, item := range installed {
 		if !matchesAny(item.Match, candidates) {
 			continue
 		}
-		response, callErr := m.call(ctx, item, protocol.Request{Protocol: protocol.Version, Type: protocol.TypeRequest, ID: "1", Method: method, DeviceID: deviceID, Property: property, Value: value, Devices: wireDevices(devices), Host: m.hostInfo()}, 0)
+		response, callErr := m.call(ctx, item, protocol.Request{Protocol: protocol.Version, Type: protocol.TypeRequest, ID: "1", Method: method, DeviceID: deviceID, Property: property, Value: value, Devices: wireDevices(devices), Host: host()}, 0)
 		if callErr != nil {
 			// `unsupported` is how a driver declines a method it doesn't
 			// implement (DRIVER_PROTOCOL.md), so the request goes on to the
@@ -215,7 +226,8 @@ func wireDevices(devices []domain.Device) []protocol.Device {
 	}
 	return out
 }
-func (m *Manager) Install(ctx context.Context, source string) (protocol.Manifest, error) {
+func (m *Manager) Install(ctx context.Context, source string) (_ protocol.Manifest, err error) {
+	defer func() { err = fileError(err) }()
 	manifest, err := readManifest(ctx, source)
 	if err != nil {
 		return manifest, err
@@ -251,7 +263,8 @@ func (m *Manager) Install(ctx context.Context, source string) (protocol.Manifest
 // Upgrade replaces a user-installed driver with the executable at source,
 // which must report the same ID. The driver's private storage is kept.
 // Bundled and package-managed drivers are upgraded by their installer.
-func (m *Manager) Upgrade(ctx context.Context, source string) (protocol.Manifest, error) {
+func (m *Manager) Upgrade(ctx context.Context, source string) (_ protocol.Manifest, err error) {
+	defer func() { err = fileError(err) }()
 	manifest, err := readManifest(ctx, source)
 	if err != nil {
 		return manifest, err
@@ -306,7 +319,8 @@ func (m *Manager) place(manifest protocol.Manifest, source, dir string) error {
 	}
 	return nil
 }
-func (m *Manager) Remove(id string) error {
+func (m *Manager) Remove(id string) (err error) {
+	defer func() { err = fileError(err) }()
 	path := filepath.Join(m.root, safeID(id))
 	if _, err := os.Stat(filepath.Join(path, "manifest.json")); err == nil {
 		unlock, err := m.lock()
@@ -328,7 +342,8 @@ func (m *Manager) Remove(id string) error {
 	}
 	return domain.NewError(domain.CodeNotFound, "driver %q is not installed", id)
 }
-func (m *Manager) List() ([]protocol.Manifest, error) {
+func (m *Manager) List() (_ []protocol.Manifest, err error) {
+	defer func() { err = fileError(err) }()
 	byID := map[string]protocol.Manifest{}
 	for _, root := range append(m.bundledRoots(), m.root) {
 		if root == "" {
@@ -376,7 +391,8 @@ func (m *Manager) List() ([]protocol.Manifest, error) {
 
 // ExportState writes an installed driver's opaque namespaced state for transfer
 // to another Betty installation. The destination is always user-readable only.
-func (m *Manager) ExportState(id, destination string) error {
+func (m *Manager) ExportState(id, destination string) (err error) {
+	defer func() { err = fileError(err) }()
 	if !m.installed(id) {
 		return domain.NewError(domain.CodeNotFound, "driver %q is not installed", id)
 	}
@@ -406,7 +422,8 @@ func (m *Manager) ExportState(id, destination string) error {
 
 // ImportState replaces an installed driver's opaque state with a previously
 // exported file after validating the same storage limits used for host calls.
-func (m *Manager) ImportState(id, source string) error {
+func (m *Manager) ImportState(id, source string) (err error) {
+	defer func() { err = fileError(err) }()
 	if !m.installed(id) {
 		return domain.NewError(domain.CodeNotFound, "driver %q is not installed", id)
 	}
@@ -460,7 +477,7 @@ func driverErrorCode(value string) domain.ErrorCode {
 	case domain.CodeUsage, domain.CodeNotFound, domain.CodeAmbiguous, domain.CodeUnsupported,
 		domain.CodePermission, domain.CodeUnavailable, domain.CodeAuthentication,
 		domain.CodeInteraction, domain.CodeDisconnected, domain.CodeDriverRequired,
-		domain.CodeTimeout, domain.CodeInternal:
+		domain.CodeTimeout, domain.CodeCanceled, domain.CodeInternal:
 		return code
 	default:
 		return domain.CodeInternal
@@ -554,9 +571,44 @@ func (m *Manager) readStorage(driverID string) (map[string]string, error) {
 		return nil, err
 	}
 	if err := json.Unmarshal(bytes, &values); err != nil {
-		return nil, err
+		return nil, domain.NewError(domain.CodeInternal, "driver %s's storage is corrupt; reset it with bt driver import-state: %v", driverID, err)
 	}
 	return values, nil
+}
+
+// fileError gives a file-system failure the code a person can act on. A
+// domain.Error passes through unchanged.
+func fileError(err error) error {
+	var typed *domain.Error
+	if err == nil || errors.As(err, &typed) {
+		return err
+	}
+	var e *domain.Error
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		e = domain.NewError(domain.CodeUsage, "%s", pathMessage(err, "does not exist"))
+	case errors.Is(err, fs.ErrExist):
+		e = domain.NewError(domain.CodeUsage, "%s", pathMessage(err, "already exists"))
+	case errors.Is(err, fs.ErrPermission):
+		e = domain.NewError(domain.CodePermission, "%s", pathMessage(err, "is not accessible: permission denied"))
+	default:
+		e = domain.NewError(domain.CodeInternal, "%v", err)
+	}
+	e.Cause = err
+	return e
+}
+
+// pathMessage names the file err is about, followed by problem.
+func pathMessage(err error, problem string) string {
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		return pathErr.Path + " " + problem
+	}
+	var linkErr *os.LinkError
+	if errors.As(err, &linkErr) {
+		return linkErr.New + " " + problem
+	}
+	return err.Error()
 }
 
 // Driver storage limits, shared by host calls and state import.

@@ -35,7 +35,7 @@ func (c *cli) inspect(ctx context.Context, args []string) error {
 }
 
 func (c *cli) capabilities(context.Context, []string) error {
-	return c.render.Data(jsonapi.FromCapabilities(c.service.Capabilities()))
+	return c.render.Data(capabilitiesView(c.service.Capabilities()))
 }
 
 // mutation returns the command that changes pairing or connection state.
@@ -120,7 +120,7 @@ func (c *cli) gatt(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		return c.render.Data(jsonapi.FromGATTServices(services))
+		return c.render.Data(gattServicesView(services))
 	case "characteristics":
 		service := ""
 		if len(rest) == 1 {
@@ -130,13 +130,13 @@ func (c *cli) gatt(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		return c.render.Data(jsonapi.FromGATTCharacteristics(characteristics))
+		return c.render.Data(gattCharacteristicsView(characteristics))
 	case "descriptors":
 		descriptors, err := s.GATTDescriptors(ctx, device, rest[0])
 		if err != nil {
 			return err
 		}
-		return c.render.Data(jsonapi.FromGATTDescriptors(descriptors))
+		return c.render.Data(gattDescriptorsView(descriptors))
 	case "read-descriptor":
 		result, err := s.GATTReadDescriptor(ctx, device, rest[0], rest[1])
 		if err != nil {
@@ -224,7 +224,7 @@ func (c *cli) driverCommand(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		return c.render.Data(jsonapi.FromDrivers(items))
+		return c.render.Data(driversView(items))
 	case "install", "upgrade":
 		install := s.InstallDriver
 		if args[0] == "upgrade" {
@@ -239,7 +239,11 @@ func (c *cli) driverCommand(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		return c.render.Data(jsonapi.FromDriver(driver))
+		action := "Installed"
+		if args[0] == "upgrade" {
+			action = "Upgraded"
+		}
+		return c.render.Data(driverView(driver, action))
 	case "check":
 		results, err := s.CheckDriver(ctx, args[1])
 		if results != nil {

@@ -152,7 +152,9 @@ the same messages. That would extend this design, not replace it.
 
 - `internal/presentation/serve` holds the session loop, a request table
   keyed by ID, one goroutine per request with its own context, cancelled by
-  `cancel` or EOF, and per-device queues keyed by the device query.
+  `cancel` or EOF, and per-device queues keyed by the device each query
+  resolves to among the known devices. A subscription takes the queue for
+  each read it polls, and its `timeout_ms` bounds each of those reads.
 - Each request calls the application use case its method names, the same one
   the CLI command calls, and prints the result in the JSON API's shape. A
   reporter in the request's context captures its warnings, so driver

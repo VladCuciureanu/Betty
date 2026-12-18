@@ -4,6 +4,7 @@ package platform
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 
@@ -59,5 +60,17 @@ func TestDeviceFromObjectReadsBlueZBattery(t *testing.T) {
 	}
 	if _, ok := deviceFromObject("/org/bluez/hci0", map[string]map[string]dbus.Variant{"org.bluez.Adapter1": {}}); ok {
 		t.Fatal("an adapter was read as a device")
+	}
+}
+
+func TestEveryCallReportsAMissingBusAsUnavailable(t *testing.T) {
+	b := &linuxBackend{initErr: errors.New("no socket")}
+	_, listErr := b.objects(context.Background())
+	_, adaptersErr := b.Adapters(context.Background())
+	_, setErr := b.SetAdapter(context.Background(), domain.AdapterChange{})
+	for _, err := range []error{listErr, adaptersErr, setErr} {
+		if code := domain.AsError(err).Code; code != domain.CodeUnavailable {
+			t.Errorf("err=%v code=%s", err, code)
+		}
 	}
 }

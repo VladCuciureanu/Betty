@@ -149,11 +149,11 @@ func TestSonyNoiseLayoutsAreModelScoped(t *testing.T) {
 }
 
 func TestSonyControlValidationGate(t *testing.T) {
-	t.Setenv("BETTY_VALIDATE_SONY_CONTROLS", "")
+	withValidation(t, false)
 	if sonyCapabilitiesFor("WH-CH720N", protocolV2)["noise_control"].Status != "planned" {
 		t.Fatal("controls must remain planned by default")
 	}
-	t.Setenv("BETTY_VALIDATE_SONY_CONTROLS", "1")
+	withValidation(t, true)
 	capabilities := sonyCapabilitiesFor("WH-CH720N", protocolV2)
 	if capabilities["noise_control"].Status != "available" || capabilities["transparency_level"].Status != "available" {
 		t.Fatalf("capabilities=%#v", capabilities)
@@ -210,7 +210,7 @@ func TestSonyDriverServesOverProtocol(t *testing.T) {
 	encoder := json.NewEncoder(&in)
 	_ = encoder.Encode(protocol.Request{Protocol: protocol.Version, Type: protocol.TypeRequest, ID: "1", Method: protocol.MethodInspect, Purpose: protocol.PurposeList, Devices: devices})
 	_ = encoder.Encode(protocol.Request{Protocol: protocol.Version, Type: protocol.TypeRequest, ID: "2", Method: protocol.MethodGet, DeviceID: "sony", Property: "battery", Devices: devices})
-	_ = encoder.Encode(protocol.Request{Protocol: protocol.Version, Type: protocol.TypeRequest, ID: "3", Method: protocol.MethodSet, DeviceID: "sony", Property: "equalizer", Value: json.RawMessage(`"bass"`), Devices: devices})
+	_ = encoder.Encode(protocol.Request{Protocol: protocol.Version, Type: protocol.TypeRequest, ID: "3", Method: protocol.MethodSet, DeviceID: "sony", Property: "sony.speak_to_chat", Value: json.RawMessage(`"on"`), Devices: devices})
 	if err := driver.Run(nil, &in, &out); err != nil {
 		t.Fatal(err)
 	}

@@ -274,3 +274,79 @@ func driverChecksView(checks []domain.DriverCheck) view[[]jsonapi.DriverCheck] {
 		return nil
 	})
 }
+
+func capabilitiesView(c domain.Capabilities) view[jsonapi.Capabilities] {
+	return withHuman(jsonapi.FromCapabilities(c), func(w io.Writer) error {
+		for _, row := range []struct {
+			name    string
+			support domain.Support
+		}{{"scan", c.Scan}, {"pair", c.Pair}, {"unpair", c.Unpair}, {"connect", c.Connect}, {"disconnect", c.Disconnect}, {"gatt", c.GATT}} {
+			if _, err := fmt.Fprintf(w, "%-12s%s\n", row.name, cmp.Or(string(row.support), "unknown")); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func gattServicesView(services []domain.GATTService) view[[]jsonapi.GATTService] {
+	return withHuman(jsonapi.FromGATTServices(services), func(w io.Writer) error {
+		for _, s := range services {
+			if _, err := fmt.Fprintln(w, s.UUID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func gattCharacteristicsView(characteristics []domain.GATTCharacteristic) view[[]jsonapi.GATTCharacteristic] {
+	return withHuman(jsonapi.FromGATTCharacteristics(characteristics), func(w io.Writer) error {
+		for _, c := range characteristics {
+			if _, err := fmt.Fprintf(w, "%s  (service %s)\n", c.UUID, c.ServiceUUID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func gattDescriptorsView(descriptors []domain.GATTDescriptor) view[[]jsonapi.GATTDescriptor] {
+	return withHuman(jsonapi.FromGATTDescriptors(descriptors), func(w io.Writer) error {
+		for _, d := range descriptors {
+			if _, err := fmt.Fprintf(w, "%s  (characteristic %s)\n", d.UUID, d.CharacteristicUUID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func driversView(drivers []domain.Driver) view[[]jsonapi.Driver] {
+	return withHuman(jsonapi.FromDrivers(drivers), func(w io.Writer) error {
+		if len(drivers) == 0 {
+			return line("No drivers are installed")(w)
+		}
+		for _, d := range drivers {
+			if err := writeDriver(w, d); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// driverView is a driver just installed or upgraded.
+func driverView(d domain.Driver, action string) view[jsonapi.Driver] {
+	return withHuman(jsonapi.FromDriver(d), func(w io.Writer) error {
+		if _, err := fmt.Fprintf(w, "%s driver %s\n", action, d.ID); err != nil {
+			return err
+		}
+		return writeDriver(w, d)
+	})
+}
+
+func writeDriver(w io.Writer, d domain.Driver) error {
+	_, err := fmt.Fprintf(w, "%s %s  (%s)\n  permissions: %s\n", d.Name, d.Version, d.ID, strings.Join(d.Permissions, ", "))
+	return err
+}

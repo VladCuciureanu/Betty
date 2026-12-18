@@ -420,14 +420,12 @@ Plain Speaker was already unpaired
 $ bt capabilities
 exit 0
 --- stdout
-{
-  "scan": "",
-  "pair": "",
-  "unpair": "",
-  "connect": "",
-  "disconnect": "",
-  "gatt": ""
-}
+scan        unknown
+pair        unknown
+unpair      unknown
+connect     unknown
+disconnect  unknown
+gatt        unknown
 --- stderr
 
 $ bt adapter
@@ -451,13 +449,11 @@ bt: bt adapter power takes on or off, not "maybe"
 $ bt gatt Sensor services
 exit 0
 --- stdout
-[]
 --- stderr
 
 $ bt gatt Sensor characteristics
 exit 0
 --- stdout
-[]
 --- stderr
 
 $ bt gatt Sensor read 2a19
@@ -487,13 +483,7 @@ ATT MTU 247 (244-byte values per write without response)
 $ bt gatt Sensor descriptors 2a37
 exit 0
 --- stdout
-[
-  {
-    "service_uuid": "",
-    "characteristic_uuid": "2a37",
-    "uuid": "00002902-0000-1000-8000-00805f9b34fb"
-  }
-]
+00002902-0000-1000-8000-00805f9b34fb  (characteristic 2a37)
 --- stderr
 
 $ bt gatt Sensor read-descriptor 2a37 2902

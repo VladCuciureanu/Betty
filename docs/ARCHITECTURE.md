@@ -45,8 +45,10 @@ Each property also records its `domain.Source`: the operating system, a
 standard GATT profile, or a named driver. When two sources report the same
 property, a domain rule decides, not the order they ran in: a reading from
 the device itself beats one from a correlated endpoint, and an exact reading
-beats an estimate (`Property.Supersedes`). `ApplyEnrichments` and
-`AttachBatteries` both follow it.
+beats an estimate (`Property.Trust`). Between equals, a driver's later report
+replaces an earlier one (`Property.Supersedes`, used by `ApplyEnrichments`),
+while the system's battery never replaces one the device already has
+(`AttachBatteries`).
 
 ## Application
 

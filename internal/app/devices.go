@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/vladcuciureanu/betty/internal/domain"
@@ -264,4 +265,17 @@ func guardScan(ctx context.Context, scan func(context.Context) ([]domain.Device,
 		}
 	}()
 	return scan(ctx)
+}
+
+// DeviceKey names the device query resolves to among the OS's known
+// devices, so callers can tell two queries for one device apart from two
+// devices without scanning. A query that resolves to no single known
+// device names itself, in lowercase.
+func (s *Service) DeviceKey(ctx context.Context, query string) string {
+	if raw, err := s.ports.Radio.List(ctx); err == nil {
+		if d, err := domain.Resolve(domain.MergeDevices(raw), query); err == nil {
+			return d.ID
+		}
+	}
+	return strings.ToLower(query)
 }

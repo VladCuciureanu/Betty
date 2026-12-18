@@ -17,6 +17,7 @@ import (
 )
 
 type host struct {
+	btsock.Adapter
 	channels *btsock.Channels
 }
 
@@ -27,13 +28,17 @@ func (h *host) OpenRFCOMM(ctx context.Context, deviceID, serviceUUID string) (st
 	if err != nil {
 		return "", err
 	}
-	channel, err := resolveChannel(ctx, address, serviceUUID)
+	channel, err := resolveChannel(ctx, &h.Adapter, address, serviceUUID)
 	if err != nil {
 		return "", err
 	}
 	fd, err := unix.Socket(unix.AF_BLUETOOTH, unix.SOCK_STREAM|unix.SOCK_NONBLOCK|unix.SOCK_CLOEXEC, unix.BTPROTO_RFCOMM)
 	if err != nil {
 		return "", btsock.Error("open RFCOMM socket", err)
+	}
+	if err = h.BindRFCOMM(fd, rfcommAddress); err != nil {
+		_ = unix.Close(fd)
+		return "", err
 	}
 	if err = btsock.Connect(ctx, fd, &unix.SockaddrRFCOMM{Addr: rfcommAddress(address), Channel: channel}); err != nil {
 		_ = unix.Close(fd)
@@ -69,7 +74,7 @@ func (h *host) CloseRFCOMM(_ context.Context, channelID string) error {
 	return h.channels.Close(channelID)
 }
 
-func resolveChannel(ctx context.Context, address [6]byte, serviceUUID string) (uint8, error) {
+func resolveChannel(ctx context.Context, local *btsock.Adapter, address [6]byte, serviceUUID string) (uint8, error) {
 	uuid, err := parseUUID(serviceUUID)
 	if err != nil {
 		return 0, err
@@ -79,6 +84,9 @@ func resolveChannel(ctx context.Context, address [6]byte, serviceUUID string) (u
 		return 0, btsock.Error("open Bluetooth SDP socket", err)
 	}
 	defer unix.Close(fd)
+	if err := local.BindL2CAP(fd); err != nil {
+		return 0, err
+	}
 	if err := btsock.Connect(ctx, fd, &unix.SockaddrL2{PSM: 0x0001, Addr: address}); err != nil {
 		return 0, btsock.Error("connect Bluetooth SDP", err)
 	}
