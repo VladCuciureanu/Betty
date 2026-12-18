@@ -18,7 +18,13 @@ type linuxHost struct {
 	channels *btsock.Channels
 }
 
-func New() drivers.Host { return &linuxHost{channels: btsock.NewChannels("L2CAP", "linux-")} }
+// New returns this platform's L2CAP host. local is the address of the adapter
+// channels leave from, or "" to let the OS choose; platforms with one
+// adapter ignore it.
+func New(local string) (drivers.Host, error) {
+	h := &linuxHost{channels: btsock.NewChannels("L2CAP", "linux-")}
+	return h, h.Use(local)
+}
 
 func (h *linuxHost) OpenL2CAP(ctx context.Context, deviceID string, psm uint16) (string, error) {
 	address, err := btsock.ParseAddress(deviceID, "bluez:")

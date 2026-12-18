@@ -17,7 +17,7 @@ func TestNativeRFCOMMChannelLifecycle(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	host := New()
+	host, _ := New("")
 	channelID, err := host.OpenRFCOMM(ctx, deviceID, serviceUUID)
 	if err != nil {
 		t.Fatal(err)

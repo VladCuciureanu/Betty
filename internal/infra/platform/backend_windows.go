@@ -75,7 +75,10 @@ type deviceSearchParams struct {
 }
 type windowsBackend struct{}
 
-func newPlatformBackend(PairingIO) Backend { return &windowsBackend{} }
+func newPlatformStack(PairingIO) Stack {
+	backend := &windowsBackend{}
+	return Stack{Radio: backend, Adapters: backend}
+}
 func (*windowsBackend) Capabilities() domain.Capabilities {
 	return domain.Capabilities{Scan: domain.Supported, Pair: domain.Supported, Unpair: domain.Supported, Connect: domain.Supported, Disconnect: domain.Supported, GATT: domain.Supported}
 }

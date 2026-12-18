@@ -34,7 +34,12 @@ func (b *linuxBackend) SelectAdapter(id string) error {
 	return nil
 }
 
-func newPlatformBackend(pairing PairingIO) Backend {
+func newPlatformStack(pairing PairingIO) Stack {
+	backend := newLinuxBackend(pairing)
+	return Stack{Radio: backend, Adapters: backend, SelectAdapter: backend.SelectAdapter}
+}
+
+func newLinuxBackend(pairing PairingIO) *linuxBackend {
 	// A private connection, not the shared dbus.SystemBus(): BlueZ tracks
 	// discovery per D-Bus client, and the BLE library scans on the shared
 	// connection at the same time. On one connection the second

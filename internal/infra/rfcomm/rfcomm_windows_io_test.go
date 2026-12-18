@@ -55,7 +55,8 @@ func loopbackChannel(t *testing.T, h *windowsHost) (string, net.Conn) {
 }
 
 func TestAReadTimeoutLeavesTheChannelUsable(t *testing.T) {
-	h := New().(*windowsHost)
+	host, _ := New("")
+	h := host.(*windowsHost)
 	id, peer := loopbackChannel(t, h)
 	defer h.CloseRFCOMM(context.Background(), id)
 
@@ -85,7 +86,8 @@ func TestAReadTimeoutLeavesTheChannelUsable(t *testing.T) {
 }
 
 func TestCloseWakesAWaitingRead(t *testing.T) {
-	h := New().(*windowsHost)
+	host, _ := New("")
+	h := host.(*windowsHost)
 	id, _ := loopbackChannel(t, h)
 	result := make(chan error, 1)
 	go func() {
