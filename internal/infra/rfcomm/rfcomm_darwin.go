@@ -22,7 +22,10 @@ import (
 
 type darwinHost struct{}
 
-func New() drivers.RFCOMMHost { return &darwinHost{} }
+// New returns this platform's RFCOMM host. local is the address of the adapter
+// channels leave from, or "" to let the OS choose; platforms with one
+// adapter ignore it.
+func New(string) (drivers.RFCOMMHost, error) { return &darwinHost{}, nil }
 
 func (*darwinHost) OpenRFCOMM(ctx context.Context, deviceID, serviceUUID string) (string, error) {
 	address, ok := strings.CutPrefix(deviceID, "macos:")

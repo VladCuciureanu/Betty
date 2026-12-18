@@ -31,18 +31,23 @@ func main() {
 
 // connect builds the application on this platform's Bluetooth stack.
 func connect(setup cli.Setup) (*app.Service, func(), error) {
-	radio := platform.New(platform.PairingIO{In: setup.PairingIn, Out: setup.PairingOut})
+	stack := platform.New(platform.PairingIO{In: setup.PairingIn, Out: setup.PairingOut})
 	client := ble.New()
+	local := ""
 	if setup.Adapter != "" {
-		if err := selectAdapter(radio, client, setup.Adapter); err != nil {
+		address, err := chooseAdapter(stack, client, setup.Adapter)
+		if err != nil {
 			return nil, nil, err
 		}
+		local = address
 	}
-	l2capHost, rfcommHost := l2cap.New(), rfcomm.New()
-	if setup.Adapter != "" {
-		if err := bindChannels(radio, setup.Adapter, l2capHost, rfcommHost); err != nil {
-			return nil, nil, err
-		}
+	l2capHost, err := l2cap.New(local)
+	if err != nil {
+		return nil, nil, err
+	}
+	rfcommHost, err := rfcomm.New(local)
+	if err != nil {
+		return nil, nil, err
 	}
 	manager := drivers.New()
 	manager.SetHost(l2capHost)
@@ -65,56 +70,39 @@ func connect(setup cli.Setup) (*app.Service, func(), error) {
 		manager.OnDriverLog = func(id, line string) { setup.Debugf("driver %s: %s", id, line) }
 	}
 	ports := app.Ports{
-		Radio:     radio,
+		Radio:     stack.Radio,
+		Adapters:  stack.Adapters,
 		GATT:      client,
 		Batteries: battery.Source{Provider: battery.New(true)},
 		Drivers:   drivers.Port{Manager: manager},
 		Registry:  drivers.Port{Manager: manager},
 	}
-	if adapters, ok := radio.(app.AdapterControl); ok {
-		ports.Adapters = adapters
-	}
 	return app.New(ports), manager.Close, nil
 }
 
-// selectAdapter points the backend and the BLE client at the adapter id.
-// Only Linux has more than one adapter to choose from.
-// bindChannels makes the driver channel hosts that can choose an adapter
-// leave from the one with id, as the radio and BLE do.
-func bindChannels(radio platform.Backend, id string, hosts ...any) error {
-	control, ok := radio.(app.AdapterControl)
-	if !ok {
-		return nil
+// chooseAdapter points the radio and the BLE client at the adapter id and
+// returns its address, which driver channels then leave from. Only Linux
+// has more than one adapter to choose from.
+func chooseAdapter(stack platform.Stack, client *ble.TinyGo, id string) (string, error) {
+	if stack.SelectAdapter == nil {
+		return "", domain.NewError(domain.CodeUnsupported, "--adapter works only on Linux; this platform uses one Bluetooth adapter")
+	}
+	if err := stack.SelectAdapter(id); err != nil {
+		return "", err
+	}
+	if err := client.UseAdapter(id); err != nil {
+		return "", err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	adapters, err := control.Adapters(ctx)
+	adapters, err := stack.Adapters.Adapters(ctx)
 	if err != nil {
-		return err
+		return "", err
 	}
 	for _, adapter := range adapters {
-		if adapter.ID != id || adapter.Address == "" {
-			continue
+		if adapter.ID == id && adapter.Address != "" {
+			return adapter.Address, nil
 		}
-		for _, host := range hosts {
-			if binder, ok := host.(interface{ UseAdapter(string) error }); ok {
-				if err := binder.UseAdapter(adapter.Address); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
 	}
-	return domain.NewError(domain.CodeNotFound, "adapter %q has no address", id)
-}
-
-func selectAdapter(radio platform.Backend, client *ble.TinyGo, id string) error {
-	selector, ok := radio.(platform.AdapterSelector)
-	if !ok {
-		return domain.NewError(domain.CodeUnsupported, "--adapter works only on Linux; this platform uses one Bluetooth adapter")
-	}
-	if err := selector.SelectAdapter(id); err != nil {
-		return err
-	}
-	return client.UseAdapter(id)
+	return "", domain.NewError(domain.CodeNotFound, "adapter %q has no address", id)
 }

@@ -25,7 +25,10 @@ import (
 
 type darwinBackend struct{ pairing PairingIO }
 
-func newPlatformBackend(pairing PairingIO) Backend { return &darwinBackend{pairing: pairing} }
+func newPlatformStack(pairing PairingIO) Stack {
+	backend := &darwinBackend{pairing: pairing}
+	return Stack{Radio: backend, Adapters: backend}
+}
 
 func (*darwinBackend) Capabilities() domain.Capabilities {
 	return domain.Capabilities{Scan: domain.Supported, Pair: domain.Supported, Unpair: domain.Supported, Connect: domain.Supported, Disconnect: domain.Supported, GATT: domain.Supported}

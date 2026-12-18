@@ -102,8 +102,11 @@ type windowsHost struct {
 	next     atomic.Uint64
 }
 
-func New() drivers.RFCOMMHost {
-	return &windowsHost{channels: map[string]*windowsChannel{}}
+// New returns this platform's RFCOMM host. local is the address of the adapter
+// channels leave from, or "" to let the OS choose; platforms with one
+// adapter ignore it.
+func New(string) (drivers.RFCOMMHost, error) {
+	return &windowsHost{channels: map[string]*windowsChannel{}}, nil
 }
 
 func (h *windowsHost) OpenRFCOMM(ctx context.Context, deviceID, serviceUUID string) (string, error) {

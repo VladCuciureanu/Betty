@@ -31,7 +31,10 @@ type darwinHost struct {
 	aapRefused atomic.Bool
 }
 
-func New() drivers.Host { return &darwinHost{} }
+// New returns this platform's L2CAP host. local is the address of the adapter
+// channels leave from, or "" to let the OS choose; platforms with one
+// adapter ignore it.
+func New(string) (drivers.Host, error) { return &darwinHost{}, nil }
 
 // aapPSM is the Apple Accessory Protocol channel AirPods and Beats use.
 const aapPSM = 0x1001

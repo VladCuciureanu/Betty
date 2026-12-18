@@ -32,7 +32,7 @@ func TestNativeChannelLifecycle(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	host := New()
+	host, _ := New("")
 	channel, err := host.OpenL2CAP(ctx, device, uint16(psm))
 	if err != nil {
 		t.Fatalf("open PSM 0x%04x: %v", psm, err)

@@ -13,9 +13,12 @@ type Adapter struct {
 	set     bool
 }
 
-// UseAdapter makes later sockets leave from the adapter with address, as
-// "AA:BB:CC:DD:EE:FF".
-func (a *Adapter) UseAdapter(address string) error {
+// Use makes later sockets leave from the adapter with address, as
+// "AA:BB:CC:DD:EE:FF"; "" leaves the choice to the kernel.
+func (a *Adapter) Use(address string) error {
+	if address == "" {
+		return nil
+	}
 	parsed, err := ParseAddress(address, "")
 	if err != nil {
 		return domain.NewError(domain.CodeUsage, "adapter address %q is invalid", address)

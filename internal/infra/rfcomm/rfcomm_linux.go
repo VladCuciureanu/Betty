@@ -21,7 +21,13 @@ type host struct {
 	channels *btsock.Channels
 }
 
-func New() drivers.RFCOMMHost { return &host{channels: btsock.NewChannels("RFCOMM", "rfcomm-linux-")} }
+// New returns this platform's RFCOMM host. local is the address of the adapter
+// channels leave from, or "" to let the OS choose; platforms with one
+// adapter ignore it.
+func New(local string) (drivers.RFCOMMHost, error) {
+	h := &host{channels: btsock.NewChannels("RFCOMM", "rfcomm-linux-")}
+	return h, h.Use(local)
+}
 
 func (h *host) OpenRFCOMM(ctx context.Context, deviceID, serviceUUID string) (string, error) {
 	address, err := btsock.ParseAddress(deviceID, "bluez:")

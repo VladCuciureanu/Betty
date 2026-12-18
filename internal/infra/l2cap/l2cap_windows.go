@@ -87,7 +87,12 @@ type windowsHost struct {
 	next     atomic.Uint64
 }
 
-func New() drivers.Host { return &windowsHost{channels: map[string]*windowsChannel{}} }
+// New returns this platform's L2CAP host. local is the address of the adapter
+// channels leave from, or "" to let the OS choose; platforms with one
+// adapter ignore it.
+func New(string) (drivers.Host, error) {
+	return &windowsHost{channels: map[string]*windowsChannel{}}, nil
+}
 
 // profileDriverMissing is why no L2CAP channel can open without the Betty
 // profile driver.
