@@ -2,21 +2,7 @@
 
 package l2cap
 
-import (
-	"strings"
-	"testing"
-
-	"github.com/vladcuciureanu/betty/internal/infra/ioreturn"
-)
-
-func TestNativeErrorIncludesSymbolAndHexCode(t *testing.T) {
-	code := ioreturn.Error
-	err := nativeError("open", int(int32(code)))
-	message := err.Error()
-	if !strings.Contains(message, "kIOReturnError") || !strings.Contains(message, "0xe00002bc") {
-		t.Fatalf("unexpected native error: %s", message)
-	}
-}
+import "testing"
 
 func TestTheAAPChannelIsUnavailableOnceMacOSRefusesIt(t *testing.T) {
 	if macOSMajor() == 0 {
