@@ -4,7 +4,6 @@ package platform
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -13,7 +12,6 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
-	protocol "github.com/vladcuciureanu/betty/driver"
 	"github.com/vladcuciureanu/betty/internal/domain"
 	"github.com/vladcuciureanu/betty/internal/infra/bluez"
 )
@@ -113,9 +111,8 @@ func deviceFromObject(path dbus.ObjectPath, interfaces map[string]map[string]dbu
 		d.RSSI = &rssi
 	}
 	if percentage, ok := variant[byte](interfaces["org.bluez.Battery1"], "Percentage"); ok && percentage <= 100 {
-		raw, _ := json.Marshal(protocol.SingleBattery(protocol.BatteryComponent{Level: int(percentage)}))
-		d.Properties = map[string]domain.Property{"battery": {Value: raw, Unit: "%", Display: fmt.Sprintf("%d%%", percentage)}}
-		d.Capabilities = map[string]domain.DeviceCapability{"battery": {Status: domain.StatusAvailable, Kind: domain.KindBattery, Readable: true}}
+		d.Properties = map[string]domain.Property{"battery": domain.SingleBattery(int(percentage)).Property()}
+		d.Capabilities = map[string]domain.DeviceCapability{"battery": domain.BatteryCapability()}
 	}
 	return d, true
 }

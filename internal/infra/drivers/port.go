@@ -2,21 +2,30 @@ package drivers
 
 import (
 	"context"
-	"encoding/json"
 
 	protocol "github.com/vladcuciureanu/betty/driver"
+	"github.com/vladcuciureanu/betty/internal/app"
 	"github.com/vladcuciureanu/betty/internal/domain"
 )
 
-// Port adapts a Manager to the application's Drivers port.
+// Port adapts a Manager to the application's Drivers and DriverRegistry
+// ports.
 type Port struct{ Manager *Manager }
 
-func (p Port) Inspect(ctx context.Context, devices []domain.Device, purpose string) []domain.Device {
-	return p.Manager.InspectFor(ctx, devices, purpose)
+func (p Port) Inspect(ctx context.Context, devices []domain.Device, purpose app.InspectPurpose) []domain.Device {
+	return p.Manager.InspectFor(ctx, devices, string(purpose))
 }
 
-func (p Port) Property(ctx context.Context, devices []domain.Device, method, deviceID, property string, value json.RawMessage) ([]domain.Device, bool, error) {
-	return p.Manager.Property(ctx, devices, method, deviceID, property, value)
+func (p Port) GetProperty(ctx context.Context, devices []domain.Device, deviceID, property string) ([]domain.Device, bool, error) {
+	return p.Manager.Property(ctx, devices, protocol.MethodGet, deviceID, property, nil)
+}
+
+func (p Port) SetProperty(ctx context.Context, devices []domain.Device, deviceID, property string, value domain.Value) ([]domain.Device, bool, error) {
+	raw, err := encodeValue(value)
+	if err != nil {
+		return devices, false, domain.NewError(domain.CodeUsage, "%s cannot be sent to a driver: %v", property, err)
+	}
+	return p.Manager.Property(ctx, devices, protocol.MethodSet, deviceID, property, raw)
 }
 
 func (p Port) Watch(ctx context.Context, devices []domain.Device, deviceID, property string, onChange func([]domain.Device) error) (bool, error) {
@@ -68,3 +77,8 @@ func domainDriver(m protocol.Manifest) domain.Driver {
 	}
 	return out
 }
+
+var (
+	_ app.Drivers        = Port{}
+	_ app.DriverRegistry = Port{}
+)

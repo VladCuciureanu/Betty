@@ -8,8 +8,8 @@ import (
 func TestPropertyInputValidatesTypeAndRange(t *testing.T) {
 	minimum, maximum, step := -10.0, 20.0, 2.0
 	capability := DeviceCapability{Kind: KindInteger, Minimum: &minimum, Maximum: &maximum, Step: &step}
-	for input, want := range map[string]string{"12": "12", "-4": "-4"} {
-		if value, err := capability.ParseInput("level", input); err != nil || string(value) != want {
+	for input, want := range map[string]int64{"12": 12, "-4": -4} {
+		if value, err := capability.ParseInput("level", input); err != nil || !value.Equal(IntegerValue(want)) {
 			t.Fatalf("%s: value=%s err=%v", input, value, err)
 		}
 	}
@@ -23,7 +23,7 @@ func TestPropertyInputValidatesTypeAndRange(t *testing.T) {
 		t.Fatalf("a negative multiple of the step was rejected: %v", err)
 	}
 	enum := DeviceCapability{Kind: KindEnum, Values: []string{"off", "anc"}}
-	if value, err := enum.ParseInput("noise_control", "anc"); err != nil || string(value) != `"anc"` {
+	if value, err := enum.ParseInput("noise_control", "anc"); err != nil || !value.Equal(TextValue("anc")) {
 		t.Fatalf("value=%s err=%v", value, err)
 	}
 }
@@ -78,4 +78,32 @@ func classicDevice(id, name, address string) Device {
 
 func bleDevice(address, name string) Device {
 	return Device{ID: "ble:" + address, Name: name, Endpoints: []Endpoint{{ID: address, Address: address, Transport: TransportBLE}}}
+}
+
+func TestEnrichmentsNameADeviceKnownOnlyByItsAddress(t *testing.T) {
+	devices := []Device{
+		bleDevice("AA:BB:CC:DD:EE:01", "AA:BB:CC:DD:EE:01"),
+		bleDevice("AA:BB:CC:DD:EE:02", "Kitchen"),
+	}
+	identified := Enrichment{Identification: &Identification{Vendor: "Acme", Model: "Tag 2"}, Properties: map[string]Property{"battery": SingleBattery(80).Property()}}
+	devices = ApplyEnrichments(devices, map[string]Enrichment{devices[0].ID: identified, devices[1].ID: identified})
+	if devices[0].Name != "Tag 2" || devices[1].Name != "Kitchen" {
+		t.Fatalf("names=%q %q", devices[0].Name, devices[1].Name)
+	}
+	if battery, ok := devices[1].Properties["battery"].Value.Battery(); !ok || *battery.Level != 80 {
+		t.Fatalf("battery=%+v", devices[1].Properties["battery"])
+	}
+	identified.Identification.Model = "changed"
+	if devices[0].Identification.Model != "Tag 2" {
+		t.Fatal("the device shares its identification with the enrichment")
+	}
+}
+
+func TestStructuredValuesHoldOnlyPlainData(t *testing.T) {
+	if _, err := StructuredValue(map[string]any{"modes": []any{"a", 1.5, int64(2), true, nil}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := StructuredValue(map[string]any{"bad": struct{}{}}); err == nil {
+		t.Fatal("accepted a struct")
+	}
 }

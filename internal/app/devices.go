@@ -12,9 +12,9 @@ import (
 
 const (
 	// lookupScanLimit bounds the scan a use case runs when the device it
-	// needs is not among the devices the OS already knows. BlueZ alternates
-	// about 5s of LE scanning with Classic inquiry, so a shorter scan never
-	// finds a new Classic device on Linux.
+	// needs is not among the devices the OS already knows. It is long enough
+	// to find a Classic device on a stack that alternates LE scanning with
+	// Classic inquiry; see Radio.
 	lookupScanLimit = 8 * time.Second
 	// scanReserve is left of the deadline after a scan, for the work that
 	// follows it.
@@ -30,7 +30,7 @@ func (s *Service) List(ctx context.Context) ([]domain.Device, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.enrich(ctx, devices, "list"), nil
+	return s.enrich(ctx, devices, InspectList), nil
 }
 
 // Scan discovers nearby devices, over the platform and BLE at once, until
@@ -45,7 +45,7 @@ func (s *Service) Inspect(ctx context.Context, query string) (domain.Device, err
 	var out domain.Device
 	err := s.withDevice(ctx, query, func(_ []domain.Device, d domain.Device) error {
 		if address, ok := d.BLEAddress(); ok {
-			information, err := s.ports.GATT.DeviceInformation(ctx, address)
+			information, err := s.readDeviceInformationService(ctx, address)
 			if err != nil {
 				ReporterFrom(ctx).Debugf("reading Device Information from %s failed: %v", d.ID, err)
 			} else {
@@ -79,7 +79,7 @@ func (s *Service) withDevice(ctx context.Context, query string, op func(devices 
 	if err != nil {
 		report.Debugf("listing known devices failed (%v); scanning instead", err)
 	} else {
-		devices = s.enrich(ctx, raw, "list")
+		devices = s.enrich(ctx, raw, InspectList)
 		d, resolveErr := domain.Resolve(devices, query)
 		switch {
 		case resolveErr == nil:
@@ -112,10 +112,10 @@ func (s *Service) withDevice(ctx context.Context, query string, op func(devices 
 }
 
 // refresh returns devices and d, one of them, with the state and properties
-// the OS reports for d now, such as a battery level BlueZ has updated,
-// keeping the endpoints a scan found. A device the OS no longer lists, as
-// BlueZ forgets an unpaired device after it disconnects, keeps none of the
-// OS's earlier properties, so they are read from the device again.
+// the OS reports for d now, such as an updated battery level, keeping the
+// endpoints a scan found. A device the OS no longer lists (see Radio) keeps
+// none of the OS's earlier properties, so they are read from the device
+// again.
 func (s *Service) refresh(ctx context.Context, devices []domain.Device, d domain.Device) ([]domain.Device, domain.Device) {
 	raw, err := s.ports.Radio.List(ctx)
 	if err != nil {
@@ -145,7 +145,7 @@ func (s *Service) refresh(ctx context.Context, devices []domain.Device, d domain
 // enrich deduplicates raw devices and adds batteries and driver data.
 // Merging must happen before enrichment, because merging keeps only the
 // first entry's properties.
-func (s *Service) enrich(ctx context.Context, raw []domain.Device, purpose string) []domain.Device {
+func (s *Service) enrich(ctx context.Context, raw []domain.Device, purpose InspectPurpose) []domain.Device {
 	devices := s.attachBatteries(ctx, domain.MergeDevices(raw))
 	if s.ports.Drivers != nil {
 		devices = s.ports.Drivers.Inspect(ctx, devices, purpose)
@@ -206,7 +206,7 @@ func (s *Service) discover(ctx context.Context, base []domain.Device, limit time
 	if fromBLE.err != nil {
 		report.Warn("BLE scan failed: %v", fromBLE.err)
 	}
-	return s.enrich(ctx, domain.MergeDevices(base, fromOS.devices, fromBLE.devices), "scan"), nil
+	return s.enrich(ctx, domain.MergeDevices(base, fromOS.devices, fromBLE.devices), InspectScan), nil
 }
 
 // scanBudget is how long a scan may run before ctx's deadline, leaving

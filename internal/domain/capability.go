@@ -1,7 +1,6 @@
 package domain
 
 import (
-	"encoding/json"
 	"math"
 	"slices"
 	"strconv"
@@ -9,34 +8,35 @@ import (
 )
 
 // ParseInput converts a value given as text, as on a command line, to the
-// JSON value of the capability name, checking it against the capability's
-// accepted values or range.
-func (c DeviceCapability) ParseInput(name, input string) (json.RawMessage, error) {
+// value of the capability name, checking it against the capability's
+// accepted values or range. Integers and numbers become numbers; every
+// other kind, booleans included, stays text, as drivers expect.
+func (c DeviceCapability) ParseInput(name, input string) (Value, error) {
 	if len(c.Values) > 0 && !slices.Contains(c.Values, input) {
-		return nil, NewError(CodeUsage, "invalid %s value %q; accepted values: %s", name, input, strings.Join(c.Values, ", "))
+		return Value{}, NewError(CodeUsage, "invalid %s value %q; accepted values: %s", name, input, strings.Join(c.Values, ", "))
 	}
-	var value any = input
+	value := TextValue(input)
 	switch c.Kind {
 	case KindInteger:
 		parsed, err := strconv.ParseInt(input, 10, 64)
 		if err != nil {
-			return nil, NewError(CodeUsage, "%s requires an integer", name)
+			return Value{}, NewError(CodeUsage, "%s requires an integer", name)
 		}
 		if err := c.checkRange(name, float64(parsed)); err != nil {
-			return nil, err
+			return Value{}, err
 		}
-		value = parsed
+		value = IntegerValue(parsed)
 	case KindNumber:
 		parsed, err := strconv.ParseFloat(input, 64)
 		if err != nil {
-			return nil, NewError(CodeUsage, "%s requires a number", name)
+			return Value{}, NewError(CodeUsage, "%s requires a number", name)
 		}
 		if err := c.checkRange(name, parsed); err != nil {
-			return nil, err
+			return Value{}, err
 		}
-		value = parsed
+		value = NumberValue(parsed)
 	}
-	return json.Marshal(value)
+	return value, nil
 }
 
 func (c DeviceCapability) checkRange(name string, value float64) error {
@@ -57,18 +57,4 @@ func (c DeviceCapability) checkRange(name string, value float64) error {
 		}
 	}
 	return nil
-}
-
-// DeviceInformationField maps a property to its field in the standard
-// Device Information Service, or returns "" for other properties.
-func DeviceInformationField(property string) string {
-	switch property {
-	case "manufacturer", "model", "serial_number", "hardware_revision", "software_revision",
-		"firmware_version", "system_id", "pnp_id", "regulatory_certification":
-		return property
-	case "firmware_revision": // the characteristic's own name
-		return "firmware_version"
-	default:
-		return ""
-	}
 }

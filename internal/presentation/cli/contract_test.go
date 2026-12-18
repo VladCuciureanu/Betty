@@ -116,8 +116,18 @@ func (b *fakeBLE) WriteDescriptor(_ context.Context, _, _, _ string, value []byt
 	b.descriptorWrite = value
 	return nil
 }
-func (b *fakeBLE) DeviceInformation(context.Context, string) (map[string]string, error) {
-	return b.info, b.err
+
+// ReadService serves info as the Device Information Service.
+func (b *fakeBLE) ReadService(_ context.Context, _, service string) (map[string][]byte, error) {
+	if service != domain.DeviceInformationService || b.err != nil {
+		return nil, b.err
+	}
+	uuids := map[string]string{"manufacturer": "2a29", "model": "2a24", "firmware_version": "2a26"}
+	out := map[string][]byte{}
+	for field, value := range b.info {
+		out[uuids[field]] = []byte(value)
+	}
+	return out, nil
 }
 
 type fakeHID struct{ readings []domain.BatteryReading }
@@ -135,6 +145,9 @@ func fakes(radio app.Radio, gatt app.GATT, batteries app.BatterySource) Connect 
 
 func newService(radio app.Radio, gatt app.GATT, batteries app.BatterySource, drivers app.Drivers) *app.Service {
 	ports := app.Ports{Radio: radio, GATT: gatt, Batteries: batteries, Drivers: drivers}
+	if registry, ok := drivers.(app.DriverRegistry); ok {
+		ports.Registry = registry
+	}
 	if adapters, ok := radio.(app.AdapterControl); ok {
 		ports.Adapters = adapters
 	}
@@ -438,8 +451,7 @@ func TestWatchSeesPropertiesTheOSUpdates(t *testing.T) {
 	h := newHarness()
 	sensor := func(level int) domain.Device {
 		d := bleDevice("AA:BB:CC:DD:EE:01", "Sensor")
-		raw, _ := json.Marshal(map[string]int{"level": level})
-		d.Properties = map[string]domain.Property{"battery": {Value: raw}}
+		d.Properties = map[string]domain.Property{"battery": {Value: domain.BatteryValue(domain.SingleBattery(level))}}
 		return d
 	}
 	h.backend.known = []domain.Device{sensor(87)}
@@ -455,7 +467,7 @@ func TestWatchSeesPropertiesTheOSUpdates(t *testing.T) {
 func TestWatchReadsADeviceTheOSForgot(t *testing.T) {
 	h := newHarness()
 	d := bleDevice("AA:BB:CC:DD:EE:01", "Sensor")
-	d.Properties = map[string]domain.Property{"battery": {Value: json.RawMessage(`{"level":87}`)}}
+	d.Properties = map[string]domain.Property{"battery": {Value: domain.BatteryValue(domain.SingleBattery(87))}}
 	h.backend.known = []domain.Device{d}
 	h.ble.battery = []byte{42}
 	var out syncBuffer
@@ -627,19 +639,15 @@ func TestGATTDescriptorCommands(t *testing.T) {
 // noDrivers is a driver manager with no drivers installed.
 type noDrivers struct{}
 
-func (noDrivers) Inspect(_ context.Context, devices []domain.Device, _ string) []domain.Device {
+func (noDrivers) Inspect(_ context.Context, devices []domain.Device, _ app.InspectPurpose) []domain.Device {
 	return devices
 }
-func (noDrivers) Property(_ context.Context, devices []domain.Device, _, _, _ string, _ json.RawMessage) ([]domain.Device, bool, error) {
+func (noDrivers) GetProperty(_ context.Context, devices []domain.Device, _, _ string) ([]domain.Device, bool, error) {
+	return devices, false, nil
+}
+func (noDrivers) SetProperty(_ context.Context, devices []domain.Device, _, _ string, _ domain.Value) ([]domain.Device, bool, error) {
 	return devices, false, nil
 }
 func (noDrivers) Watch(context.Context, []domain.Device, string, string, func([]domain.Device) error) (bool, error) {
 	return false, nil
 }
-func (noDrivers) List() ([]domain.Driver, error)                              { return nil, nil }
-func (noDrivers) Install(context.Context, string) (domain.Driver, error)      { return domain.Driver{}, nil }
-func (noDrivers) Upgrade(context.Context, string) (domain.Driver, error)      { return domain.Driver{}, nil }
-func (noDrivers) Remove(string) error                                         { return nil }
-func (noDrivers) ExportState(string, string) error                            { return nil }
-func (noDrivers) ImportState(string, string) error                            { return nil }
-func (noDrivers) Check(context.Context, string) ([]domain.DriverCheck, error) { return nil, nil }

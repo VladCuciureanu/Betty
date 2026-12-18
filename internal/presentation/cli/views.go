@@ -95,7 +95,7 @@ func writeDevice(w io.Writer, d domain.Device) error {
 		property := d.Properties[key]
 		display := property.Display
 		if display == "" {
-			display = string(property.Value)
+			display = string(jsonapi.EncodeValue(property.Value))
 		}
 		fmt.Fprintf(w, "%-12s%s\n", key, display)
 	}
@@ -143,7 +143,7 @@ func mutationView(m app.Mutation) view[jsonapi.Mutation] {
 func propertyText(p domain.Property) string {
 	text := p.Display
 	if text == "" {
-		text = string(p.Value)
+		text = string(jsonapi.EncodeValue(p.Value))
 	}
 	if p.Estimated && p.Resolution > 0 {
 		text += fmt.Sprintf(" (estimated, ±%d)", p.Resolution)

@@ -11,14 +11,16 @@ infrastructure┘
 ```
 
 `internal/archtest` enforces these rules: `go test ./...` fails when a
-package imports a layer it must not.
+package imports a layer it must not, or when the domain or application
+imports anything outside the standard library, or the parts of it that reach
+the operating system (`os`, `os/exec`, `syscall`, `net`, `unsafe`).
 
 ## Layers
 
 | Layer | Package | Holds | May import |
 | --- | --- | --- | --- |
-| Domain | `internal/domain` | Devices, endpoints, properties, capabilities, batteries, adapters, GATT and driver descriptions, errors, and the rules about them: resolving a device query, merging device lists, detecting device changes, validating property input, correlating batteries by address | Nothing in Betty |
-| Application | `internal/app` | The use cases, and the ports they need | Domain |
+| Domain | `internal/domain` | Devices, endpoints, properties and their typed values, capabilities, batteries, adapters, GATT and driver descriptions, errors, the standard GATT profiles Betty reads (Battery Level, Device Information), and the rules about them: resolving a device query, merging device lists, applying what drivers report, detecting device changes, validating property input, correlating batteries by address | The portable standard library only |
+| Application | `internal/app` | The use cases, and the ports they need | Domain, the portable standard library |
 | Infrastructure | `internal/infra/...` | Implementations of the ports on each platform | Application, domain, the driver SDK, other infrastructure |
 | Presentation | `internal/presentation/...` | The command line, `bt serve`, and the JSON contract | Application, domain, other presentation |
 
@@ -29,7 +31,15 @@ the command line. It is the only package that sees every layer.
 The public driver SDK in `driver/` and the drivers in `cmd/bt-driver-*`
 sit outside the layers. Only `internal/infra/drivers` speaks the driver
 protocol; the rest of Betty sees drivers through the application's `Drivers`
-port.
+and `DriverRegistry` ports.
+
+## Values
+
+A property's value is a `domain.Value`: text, an integer, a number, a
+boolean, a battery, or a structured value a driver defines. The domain and
+application never see JSON. Each adapter spells values in its own format:
+`presentation/jsonapi` for Betty's JSON API, `infra/drivers` for the driver
+protocol. The two formats agree today, but neither depends on the other.
 
 ## Application
 
@@ -49,11 +59,12 @@ It reaches the outside world only through ports (`app.Ports`):
 
 | Port | Purpose | Implemented by |
 | --- | --- | --- |
-| `Radio` | The platform's own Bluetooth stack: list, scan, pair, connect | `infra/platform` (IOBluetooth, BlueZ, WinRT) |
+| `Radio` | The platform's own Bluetooth stack: list, scan, pair, connect. Its documentation states what the use cases rely on, such as a device vanishing from `List` | `infra/platform` (IOBluetooth, BlueZ, WinRT) |
 | `AdapterControl` | Report and change the local adapter; optional | `infra/platform` (changes are unsupported on macOS) |
-| `GATT` | BLE scanning and GATT | `infra/ble` (tinygo.org/x/bluetooth) |
+| `GATT` | BLE scanning and raw GATT: services, characteristics, descriptors, and reading a whole service at once. It knows no profiles; the domain decodes them | `infra/ble` (tinygo.org/x/bluetooth) |
 | `BatterySource` | Batteries the OS reports by address; optional | `infra/battery` (HID, IOBluetooth, `system_profiler`) |
-| `Drivers` | Optional device drivers; optional | `infra/drivers` |
+| `Drivers` | Ask drivers to inspect devices, and get, set or watch properties; optional | `infra/drivers` |
+| `DriverRegistry` | Install, upgrade, remove and check drivers, and move their state; optional | `infra/drivers` |
 
 Use cases report warnings and diagnostics to the `app.Reporter` that their
 context carries (`app.WithReporter`). The command line passes its renderer;
@@ -113,6 +124,8 @@ recover theirs in the driver SDK.
 ## Tests
 
 - Domain rules are tested in `internal/domain`.
-- Use cases are tested end to end through the command line and `bt serve`,
-  against fakes of the ports, in `presentation/cli`.
+- Use cases are tested in `internal/app` against fakes of every port,
+  including drivers that accept, decline and fail.
+- The command line and `bt serve` are tested in `presentation/cli` against
+  fakes of the ports, with golden files pinning their exact output.
 - Each infrastructure package tests its own platform code.
