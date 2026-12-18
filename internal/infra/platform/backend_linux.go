@@ -111,7 +111,9 @@ func deviceFromObject(path dbus.ObjectPath, interfaces map[string]map[string]dbu
 		d.RSSI = &rssi
 	}
 	if percentage, ok := variant[byte](interfaces["org.bluez.Battery1"], "Percentage"); ok && percentage <= 100 {
-		d.Properties = map[string]domain.Property{"battery": domain.SingleBattery(int(percentage)).Property()}
+		battery := domain.SingleBattery(int(percentage)).Property()
+		battery.Source = domain.Source{Kind: domain.SourceSystem}
+		d.Properties = map[string]domain.Property{"battery": battery}
 		d.Capabilities = map[string]domain.DeviceCapability{"battery": domain.BatteryCapability()}
 	}
 	return d, true

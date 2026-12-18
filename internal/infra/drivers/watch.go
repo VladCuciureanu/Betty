@@ -57,7 +57,7 @@ func (m *Manager) watchOne(ctx context.Context, item protocol.Manifest, devices 
 	defer p.kill()
 	stop := context.AfterFunc(ctx, func() { _ = p.cmd.Process.Kill() })
 	defer stop()
-	request := protocol.Request{Protocol: protocol.Version, Type: protocol.TypeRequest, ID: "watch", Method: protocol.MethodWatch, DeviceID: deviceID, Property: property, Devices: wireDevices(devices)}
+	request := protocol.Request{Protocol: protocol.Version, Type: protocol.TypeRequest, ID: "watch", Method: protocol.MethodWatch, DeviceID: deviceID, Property: property, Devices: wireDevices(devices), Host: m.hostInfo()}
 	session := newHostSession(request.Devices)
 	defer m.closeSession(session)
 	if err := p.encoder.Encode(request); err != nil {
@@ -91,7 +91,7 @@ func (m *Manager) watchOne(ctx context.Context, item protocol.Manifest, devices 
 				return handled, driverFailure(item, "sent an event for request %q instead of %q", message.ID, request.ID)
 			}
 			m.relayWarnings(ctx, item.ID, message.Enrichments)
-			devices = domain.ApplyEnrichments(devices, domainEnrichments(message.Enrichments))
+			devices = domain.ApplyEnrichments(devices, domainEnrichments(item.ID, message.Enrichments))
 			handled = true
 			if err := onChange(devices); err != nil {
 				return true, err

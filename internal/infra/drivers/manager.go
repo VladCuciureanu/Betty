@@ -90,6 +90,18 @@ func (m *Manager) SetGATTHost(host GATTHost) {
 	m.gattHost = host
 }
 
+// hostInfo is what each request tells drivers about this host: the
+// channels its hosts know they cannot open.
+func (m *Manager) hostInfo() *protocol.HostInfo {
+	info := &protocol.HostInfo{}
+	for _, host := range []any{m.host, m.rfcomm, m.gattHost, m.hid} {
+		if available, ok := host.(Availability); ok {
+			info.Unavailable = append(info.Unavailable, available.Unavailable()...)
+		}
+	}
+	return info
+}
+
 func (m *Manager) Inspect(ctx context.Context, devices []domain.Device) []domain.Device {
 	return m.InspectFor(ctx, devices, "scan")
 }
@@ -99,7 +111,7 @@ func (m *Manager) InspectFor(ctx context.Context, devices []domain.Device, purpo
 		if !matchesAny(item.Match, devices) {
 			continue
 		}
-		response, err := m.call(ctx, item, protocol.Request{Protocol: protocol.Version, Type: protocol.TypeRequest, ID: "1", Method: protocol.MethodInspect, Purpose: purpose, Devices: wireDevices(devices)}, m.inspectBudget())
+		response, err := m.call(ctx, item, protocol.Request{Protocol: protocol.Version, Type: protocol.TypeRequest, ID: "1", Method: protocol.MethodInspect, Purpose: purpose, Devices: wireDevices(devices), Host: m.hostInfo()}, m.inspectBudget())
 		if err != nil {
 			if m.OnInspectError != nil {
 				m.OnInspectError(ctx, item.ID, err)
@@ -107,7 +119,7 @@ func (m *Manager) InspectFor(ctx context.Context, devices []domain.Device, purpo
 			continue
 		}
 		m.relayWarnings(ctx, item.ID, response.Enrichments)
-		devices = domain.ApplyEnrichments(devices, domainEnrichments(response.Enrichments))
+		devices = domain.ApplyEnrichments(devices, domainEnrichments(item.ID, response.Enrichments))
 	}
 	return devices
 }
@@ -139,7 +151,7 @@ func (m *Manager) Property(ctx context.Context, devices []domain.Device, method,
 		if !matchesAny(item.Match, candidates) {
 			continue
 		}
-		response, callErr := m.call(ctx, item, protocol.Request{Protocol: protocol.Version, Type: protocol.TypeRequest, ID: "1", Method: method, DeviceID: deviceID, Property: property, Value: value, Devices: wireDevices(devices)}, 0)
+		response, callErr := m.call(ctx, item, protocol.Request{Protocol: protocol.Version, Type: protocol.TypeRequest, ID: "1", Method: method, DeviceID: deviceID, Property: property, Value: value, Devices: wireDevices(devices), Host: m.hostInfo()}, 0)
 		if callErr != nil {
 			// `unsupported` is how a driver declines a method it doesn't
 			// implement (DRIVER_PROTOCOL.md), so the request goes on to the
@@ -157,7 +169,7 @@ func (m *Manager) Property(ctx context.Context, devices []domain.Device, method,
 			handled = true
 		}
 		m.relayWarnings(ctx, item.ID, response.Enrichments)
-		devices = domain.ApplyEnrichments(devices, domainEnrichments(response.Enrichments))
+		devices = domain.ApplyEnrichments(devices, domainEnrichments(item.ID, response.Enrichments))
 	}
 	if !handled && operationErr != nil {
 		return devices, false, operationErr

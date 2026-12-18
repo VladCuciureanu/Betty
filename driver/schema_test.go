@@ -21,18 +21,19 @@ const schemaPath = "../docs/schema/driver-protocol.schema.json"
 // schemaEnums lists the values a field may take, by "Type.field". Fields not
 // listed accept any value of their type.
 var schemaEnums = map[string][]any{
-	"Manifest.protocol":         {Version},
-	"Request.protocol":          {Version},
-	"Response.protocol":         {Version},
-	"Message.protocol":          {Version},
-	"Request.type":              {TypeRequest},
-	"Request.method":            {MethodInspect, MethodGet, MethodSet, MethodWatch},
-	"Response.type":             {TypeResponse, TypeEvent},
-	"Message.type":              {TypeHostRequest, TypeHostResponse},
-	"Capability.status":         {StatusAvailable, StatusPlanned, StatusUnsupported},
-	"Capability.type":           {KindBattery, KindEnum, KindBoolean, KindInteger, KindNumber, KindString},
-	"Identification.confidence": {ConfidenceName, ConfidenceModel, ConfidenceProtocol},
-	"Endpoint.transport":        {"os", "classic", "ble"},
+	"Manifest.protocol":          {Version},
+	"Request.protocol":           {Version},
+	"Response.protocol":          {Version},
+	"Message.protocol":           {Version},
+	"Request.type":               {TypeRequest},
+	"Request.method":             {MethodInspect, MethodGet, MethodSet, MethodWatch},
+	"Response.type":              {TypeResponse, TypeEvent},
+	"Message.type":               {TypeHostRequest, TypeHostResponse},
+	"Capability.status":          {StatusAvailable, StatusPlanned, StatusUnsupported},
+	"Capability.type":            {KindBattery, KindEnum, KindBoolean, KindInteger, KindNumber, KindString},
+	"Identification.confidence":  {ConfidenceName, ConfidenceModel, ConfidenceProtocol},
+	"Endpoint.transport":         {"os", "classic", "ble"},
+	"UnavailableChannel.channel": {PermissionL2CAP, PermissionRFCOMM, PermissionGATT, PermissionHID},
 }
 
 // schemaRoots are the documents the schema describes, by definition name.

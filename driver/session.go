@@ -14,6 +14,24 @@ type Session struct {
 	decoder *json.Decoder
 	encoder *json.Encoder
 	nextID  uint64
+	// host is what the current request says about the host.
+	host *HostInfo
+}
+
+// Unavailable reports why the host cannot open channel (a permission name,
+// such as PermissionL2CAP) and, for L2CAP, psm. ok is false when the host
+// listed no reason, which includes hosts too old to say: the channel may
+// still fail to open.
+func (s *Session) Unavailable(channel string, psm uint16) (reason string, ok bool) {
+	if s == nil || s.host == nil {
+		return "", false
+	}
+	for _, u := range s.host.Unavailable {
+		if u.Covers(channel, psm) {
+			return u.Reason, true
+		}
+	}
+	return "", false
 }
 
 func NewSession(input io.Reader, output io.Writer) *Session {

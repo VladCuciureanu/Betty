@@ -13,8 +13,11 @@ type Enrichment struct {
 
 // ApplyEnrichments adds each enrichment to the device with its ID. A
 // device still named after its address takes the model it was identified
-// as. Properties and capabilities a driver reports replace the device's own
-// of the same name; possible matches replace the device's when reported.
+// as. A property a driver reports replaces the device's own of the same
+// name unless it is less trustworthy (see Property.Supersedes), so a rough
+// or correlated reading never hides an exact one. Capabilities a driver
+// reports replace the device's; possible matches replace the device's when
+// reported.
 func ApplyEnrichments(devices []Device, enrichments map[string]Enrichment) []Device {
 	for i := range devices {
 		enrichment, ok := enrichments[devices[i].ID]
@@ -34,6 +37,9 @@ func ApplyEnrichments(devices []Device, enrichments map[string]Enrichment) []Dev
 		for name, property := range enrichment.Properties {
 			if devices[i].Properties == nil {
 				devices[i].Properties = map[string]Property{}
+			}
+			if current, exists := devices[i].Properties[name]; exists && !property.Supersedes(current) {
+				continue
 			}
 			devices[i].Properties[name] = property
 		}

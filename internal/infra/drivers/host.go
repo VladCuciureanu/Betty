@@ -7,6 +7,13 @@ import (
 	"github.com/vladcuciureanu/betty/internal/domain"
 )
 
+// Availability is implemented by hosts that know, before a driver tries,
+// which channels they cannot open on this machine. Betty sends the list
+// with every request, so drivers can skip a channel that would fail.
+type Availability interface {
+	Unavailable() []protocol.UnavailableChannel
+}
+
 type Host interface {
 	OpenL2CAP(context.Context, string, uint16) (string, error)
 	ReadL2CAP(context.Context, string, int) ([]byte, error)
@@ -54,6 +61,10 @@ type HIDHost interface {
 
 type UnsupportedHIDHost struct{}
 
+func (UnsupportedHIDHost) Unavailable() []protocol.UnavailableChannel {
+	return []protocol.UnavailableChannel{{Channel: protocol.PermissionHID, Reason: "HID is not supported by this platform backend"}}
+}
+
 func (UnsupportedHIDHost) OpenHID(context.Context, string, uint16, uint16) (protocol.HIDCollection, error) {
 	return protocol.HIDCollection{}, domain.NewError(domain.CodeUnsupported, "HID is not supported by this platform backend")
 }
@@ -69,11 +80,19 @@ func (UnsupportedHIDHost) CloseHID(context.Context, string) error {
 
 type UnsupportedGATTHost struct{}
 
+func (UnsupportedGATTHost) Unavailable() []protocol.UnavailableChannel {
+	return []protocol.UnavailableChannel{{Channel: protocol.PermissionGATT, Reason: "GATT is not supported by this platform backend"}}
+}
+
 func (UnsupportedGATTHost) OpenGATT(context.Context, string) (GATTConnection, error) {
 	return nil, domain.NewError(domain.CodeUnsupported, "GATT is not supported by this platform backend")
 }
 
 type UnsupportedHost struct{}
+
+func (UnsupportedHost) Unavailable() []protocol.UnavailableChannel {
+	return []protocol.UnavailableChannel{{Channel: protocol.PermissionL2CAP, Reason: "L2CAP is not supported by this platform backend"}}
+}
 
 func (UnsupportedHost) OpenL2CAP(context.Context, string, uint16) (string, error) {
 	return "", domain.NewError(domain.CodeUnsupported, "L2CAP is not supported by this platform backend")
@@ -89,6 +108,10 @@ func (UnsupportedHost) CloseL2CAP(context.Context, string) error {
 }
 
 type UnsupportedRFCOMMHost struct{}
+
+func (UnsupportedRFCOMMHost) Unavailable() []protocol.UnavailableChannel {
+	return []protocol.UnavailableChannel{{Channel: protocol.PermissionRFCOMM, Reason: "RFCOMM is not supported by this platform backend"}}
+}
 
 func (UnsupportedRFCOMMHost) OpenRFCOMM(context.Context, string, string) (string, error) {
 	return "", domain.NewError(domain.CodeUnsupported, "RFCOMM is not supported by this platform backend")

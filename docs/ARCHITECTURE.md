@@ -41,6 +41,13 @@ application never see JSON. Each adapter spells values in its own format:
 `presentation/jsonapi` for Betty's JSON API, `infra/drivers` for the driver
 protocol. The two formats agree today, but neither depends on the other.
 
+Each property also records its `domain.Source`: the operating system, a
+standard GATT profile, or a named driver. When two sources report the same
+property, a domain rule decides, not the order they ran in: a reading from
+the device itself beats one from a correlated endpoint, and an exact reading
+beats an estimate (`Property.Supersedes`). `ApplyEnrichments` and
+`AttachBatteries` both follow it.
+
 ## Application
 
 `app.Service` offers every use case:
@@ -97,6 +104,11 @@ response.
 | `infra/battery` | Batteries the OS reports, and the Windows battery helper |
 | `infra/sysprofiler` | A safe reader of macOS `system_profiler` |
 | `infra/drivers` | Installs, matches, and runs drivers over the driver protocol |
+
+Drivers do not guess what the machine can do from its operating system.
+Hosts that know a channel cannot open implement `drivers.Availability`, and
+each driver request carries the list. The macOS L2CAP host, for example,
+reports the Apple audio channel on macOS 27 and later, and after any refusal.
 
 ## Errors
 

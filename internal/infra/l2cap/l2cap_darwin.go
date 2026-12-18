@@ -12,17 +12,52 @@ import "C"
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"unsafe"
 
+	"golang.org/x/sys/unix"
+
+	protocol "github.com/vladcuciureanu/betty/driver"
 	"github.com/vladcuciureanu/betty/internal/domain"
 	"github.com/vladcuciureanu/betty/internal/infra/drivers"
 )
 
-type darwinHost struct{}
+type darwinHost struct {
+	// aapRefused records that macOS refused the AAP channel, so later
+	// requests tell drivers not to try it.
+	aapRefused atomic.Bool
+}
 
 func New() drivers.Host { return &darwinHost{} }
-func (*darwinHost) OpenL2CAP(ctx context.Context, deviceID string, psm uint16) (string, error) {
+
+// aapPSM is the Apple Accessory Protocol channel AirPods and Beats use.
+const aapPSM = 0x1001
+
+// aapRefusal is why macOS will not open the AAP channel.
+const aapRefusal = "macOS does not permit third-party apps to open the Apple audio control channel (PSM 0x1001)"
+
+// Unavailable reports the AAP channel on macOS 27 and later, which refuse
+// it to third-party apps, and on any macOS that has refused it already.
+func (h *darwinHost) Unavailable() []protocol.UnavailableChannel {
+	if !h.aapRefused.Load() && macOSMajor() < 27 {
+		return nil
+	}
+	return []protocol.UnavailableChannel{{Channel: protocol.PermissionL2CAP, PSM: aapPSM, Reason: aapRefusal}}
+}
+
+// macOSMajor returns the major macOS version, or 0 when unknown.
+func macOSMajor() int {
+	version, err := unix.Sysctl("kern.osproductversion")
+	if err != nil {
+		return 0
+	}
+	major, _, _ := strings.Cut(version, ".")
+	n, _ := strconv.Atoi(major)
+	return n
+}
+func (h *darwinHost) OpenL2CAP(ctx context.Context, deviceID string, psm uint16) (string, error) {
 	address, ok := strings.CutPrefix(deviceID, "macos:")
 	if !ok {
 		return "", domain.NewError(domain.CodeUnsupported, "device %q has no macOS Classic address", deviceID)
@@ -54,8 +89,9 @@ func (*darwinHost) OpenL2CAP(ctx context.Context, deviceID string, psm uint16) (
 		if r.code != 0 || r.id <= 0 {
 			// Apple's public IOBluetooth API reaches the paired device but rejects
 			// the reserved Apple Accessory Protocol channel used by AirPods and Beats.
-			if psm == 0x1001 && uint32(r.code) == ioReturnError {
-				return "", domain.NewError(domain.CodeUnsupported, "macOS does not permit third-party apps to open the Apple audio control channel (PSM 0x1001)")
+			if psm == aapPSM && uint32(r.code) == ioReturnError {
+				h.aapRefused.Store(true)
+				return "", domain.NewError(domain.CodeUnsupported, aapRefusal)
 			}
 			return "", nativeError("open", r.code)
 		}

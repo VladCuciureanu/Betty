@@ -62,6 +62,8 @@ type Property struct {
 	Resolution int
 	Verified   bool
 	Correlated bool
+	// Source is what reported the value.
+	Source Source
 }
 
 // CapabilityStatus says whether a capability can be used now.
