@@ -126,6 +126,10 @@
           },
           "type": "array"
         },
+        "product_id": {
+          "minimum": 0,
+          "type": "integer"
+        },
         "rssi": {
           "type": "integer"
         },
@@ -140,6 +144,10 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "vendor_id": {
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [

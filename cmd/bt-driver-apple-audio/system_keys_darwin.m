@@ -17,12 +17,20 @@ int betty_airpods_system_keys(const char *account, void **output, size_t *length
     UInt32 passwordLength = 0;
     void *passwordData = NULL;
     const char *service = "MobileBluetooth";
+    // Reading the System keychain normally asks for an administrator's
+    // password. A battery read runs in the background, often many times a
+    // minute, so it must never ask: without access the lookup fails with
+    // errSecInteractionNotAllowed and the keys come from the device instead.
+    Boolean interactionAllowed = true;
+    SecKeychainGetUserInteractionAllowed(&interactionAllowed);
+    SecKeychainSetUserInteractionAllowed(false);
     status = SecKeychainFindGenericPassword(
         keychain,
         (UInt32)strlen(service), service,
         (UInt32)strlen(account), account,
         &passwordLength, &passwordData, NULL
     );
+    SecKeychainSetUserInteractionAllowed(interactionAllowed);
     CFRelease(keychain);
     if (status != errSecSuccess) return (int)status;
 

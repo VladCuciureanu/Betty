@@ -108,11 +108,16 @@ const (
 )
 
 type Device struct {
-	ID               string             `json:"id"`
-	Name             string             `json:"name"`
-	Paired           bool               `json:"paired"`
-	Connected        bool               `json:"connected"`
-	RSSI             *int16             `json:"rssi,omitempty"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Paired    bool   `json:"paired"`
+	Connected bool   `json:"connected"`
+	RSSI      *int16 `json:"rssi,omitempty"`
+	// VendorID and ProductID come from the device's Device ID record, when
+	// the OS reports it. The vendor ID may be a Bluetooth SIG company ID or a
+	// USB vendor ID, so it is not compared with CompanyIDs.
+	VendorID         *uint16            `json:"vendor_id,omitempty"`
+	ProductID        *uint16            `json:"product_id,omitempty"`
 	Services         []string           `json:"services,omitempty"`
 	ManufacturerData []ManufacturerData `json:"manufacturer_data,omitempty"`
 	ServiceData      []ServiceData      `json:"service_data,omitempty"`

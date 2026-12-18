@@ -98,6 +98,10 @@ func controlProperty(host *protocol.Session, request protocol.PropertyRequest, w
 	}, nil
 }
 
+// systemKeys looks up a device's keys in the system's pairing records; tests
+// replace it.
+var systemKeys = systemAppleAudioKeys
+
 // getBattery reads exact battery state from the requested device over AAP. It
 // first refreshes the keyring from the system's pairing records so that
 // encrypted advertisements decrypt to exact levels, and it stores the keys the
@@ -117,7 +121,12 @@ func getBattery(host *protocol.Session, request protocol.PropertyRequest) (*prot
 		fmt.Fprintf(os.Stderr, "bt-driver-apple-audio: not updating the unreadable keyring: %v\n", loadErr)
 	}
 	for _, device := range found.connected {
-		if keys, err := systemAppleAudioKeys(device); err == nil {
+		// Keys already known, from an earlier lookup or from the device
+		// itself over AAP, never send the driver back to the keychain.
+		if keyring.Has(device.ID) {
+			continue
+		}
+		if keys, err := systemKeys(device); err == nil {
 			keyring.Upsert(keys)
 			save()
 		}
@@ -182,7 +191,7 @@ func (d appleAudioDevices) correlated() bool {
 func classifyDevices(devices []protocol.Device) appleAudioDevices {
 	var found appleAudioDevices
 	for _, device := range devices {
-		if isAppleAudioName(device.Name) {
+		if _, byID := productProfile(device); byID || isAppleAudioName(device.Name) {
 			found.named = append(found.named, device)
 			if device.Connected {
 				found.connected = append(found.connected, device)
@@ -235,9 +244,12 @@ func enrich(found appleAudioDevices, keyring appleAudioKeyring) map[string]proto
 	}
 	for _, device := range found.named {
 		enrichment := enrichments[device.ID]
-		// A saved endpoint name can provide a conservative semantic identity.
+		// The product ID the OS reports names the model; failing that, a
+		// saved endpoint name can provide a conservative semantic identity.
 		// Nearby advertisements remain possible matches, not identity proof.
-		if profile, ok := connectedAppleAudioProfile(device, nil); ok {
+		if profile, ok := productProfile(device); ok {
+			enrichment.Identification = &protocol.Identification{Vendor: profile.Vendor, Family: profile.Family, Model: profile.Name, Confidence: protocol.ConfidenceModel}
+		} else if profile, ok := connectedAppleAudioProfile(device, nil); ok {
 			enrichment.Identification = nameIdentification(profile)
 		}
 		enrichment.Capabilities = connectedAppleAudioCapabilities(device, found.ads)
@@ -384,6 +396,18 @@ var appleAudioModels = map[uint16]appleAudioProfile{
 	0x2f20: beats("Powerbeats Fit", true, true, true),
 }
 
+// productProfile finds the model from the vendor and product ID the OS
+// reports. Apple's product ID is the model ID of its advertisements with the
+// bytes swapped: 0x2024 is advertised as 0x2420.
+func productProfile(device protocol.Device) (appleAudioProfile, bool) {
+	if device.VendorID == nil || device.ProductID == nil || *device.VendorID != 0x004c {
+		return appleAudioProfile{}, false
+	}
+	product := *device.ProductID
+	profile, ok := appleAudioModels[product<<8|product>>8]
+	return profile, ok
+}
+
 func isAppleAudioName(name string) bool {
 	name = strings.ToLower(name)
 	return strings.Contains(name, "airpods") || strings.Contains(name, "beats") || strings.Contains(name, "powerbeats")
@@ -425,6 +449,9 @@ func connectedAppleAudioCapabilities(device protocol.Device, ads []appleAudioAdv
 }
 
 func connectedAppleAudioProfile(device protocol.Device, ads []appleAudioAdvertisement) (appleAudioProfile, bool) {
+	if profile, ok := productProfile(device); ok {
+		return profile, true
+	}
 	if len(ads) == 1 {
 		return ads[0].profile, true
 	}

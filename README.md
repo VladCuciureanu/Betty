@@ -108,7 +108,10 @@ strings: `system_id` and `regulatory_certification` as hex, and `pnp_id` as
 `source:vendor:product:version`, for example `usb:046d:c52b:0100`. `inspect`
 reports the same fields under `information`.
 On macOS it also reads battery levels that the system HID stack publishes for
-connected keyboards, mice, and trackpads, matched by exact address. On Linux it
+connected keyboards, mice, and trackpads, matched by exact address, and fills
+in levels IOBluetooth leaves out, such as an AirPods case, from Apple's
+`system_profiler`. That tool also gives each paired device a `vendor_id` and
+`product_id`, which drivers use to name the exact model. On Linux it
 reads the levels BlueZ publishes for HID devices, LE devices with the Battery
 Service, and headsets that report battery over HFP. On Windows it reads the
 standard HID battery usages of connected Bluetooth keyboards and mice, such as
@@ -260,10 +263,12 @@ An operation a platform cannot perform returns `unsupported`. Device IDs are
 opaque and platform-local; don't parse them.
 
 Some gaps are the operating system's, not Betty's. Betty documents them
-instead of working around them with private APIs, with three exceptions on
+instead of working around them with private APIs, with four exceptions on
 macOS: unpairing (`-[IOBluetoothDevice remove]`), adapter power
-(`IOBluetoothPreferenceSetControllerPowerState`), and a battery fallback for
-Apple headphones from `IOBluetoothDevice`'s undocumented battery properties.
+(`IOBluetoothPreferenceSetControllerPowerState`), a battery fallback for
+Apple headphones from `IOBluetoothDevice`'s undocumented battery properties,
+and device names (`-[IOBluetoothDevice getDisplayName]`), because the public
+name of a connected device is the one it reports, not the one the user set.
 Each fails with `unsupported`, or is skipped, if a macOS release removes it.
 
 | Limitation | Platforms | Why |
@@ -272,7 +277,7 @@ Each fails with `unsupported`, or is skipped, if a macOS release removes it.
 | Connecting or disconnecting every kind of saved device | Windows | No public API covers every profile. Betty connects audio devices the way the Sound control panel does; other devices return `unsupported`. |
 | Choosing between several Bluetooth adapters | macOS, Windows | Both use one radio at a time. On Linux, `--adapter` chooses among BlueZ's. |
 | Setting the MTU of a GATT connection | macOS, Windows | Both negotiate it and only let apps read the result ([#10](https://github.com/VladCuciureanu/Betty/issues/10)). |
-| Apple's AirPods control channel (exact battery over AAP, noise control) | macOS, Windows | macOS doesn't appear to open the channel to third-party processes, which hasn't been confirmed on hardware ([#18](https://github.com/VladCuciureanu/Betty/issues/18)); Windows opens Classic L2CAP only to signed kernel-mode drivers. See [the Apple Audio driver](cmd/bt-driver-apple-audio/README.md#platform-behavior). |
+| Apple's AirPods control channel (exact battery over AAP, noise control) | macOS, Windows | macOS 27 refused to open it, or any other Classic L2CAP channel, from a third-party process to connected AirPods ([#18](https://github.com/VladCuciureanu/Betty/issues/18)); Windows opens Classic L2CAP only to signed kernel-mode drivers. See [the Apple Audio driver](cmd/bt-driver-apple-audio/README.md#platform-behavior). |
 
 ## Development
 

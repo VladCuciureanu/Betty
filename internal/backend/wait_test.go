@@ -1,0 +1,48 @@
+package backend
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+)
+
+// states returns a state function that yields values in order, then keeps
+// returning the last one.
+func states(values ...bool) func() bool {
+	return func() bool {
+		v := values[0]
+		if len(values) > 1 {
+			values = values[1:]
+		}
+		return v
+	}
+}
+
+func TestWaitForStateWithoutSettleReturnsOnceReached(t *testing.T) {
+	if err := waitForState(context.Background(), states(true, true, false), false, 0, time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWaitForStateSucceedsWhenTheStateHolds(t *testing.T) {
+	if err := waitForState(context.Background(), states(true, false), false, 20*time.Millisecond, time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// AirPods that are worn reconnect right after a disconnect.
+func TestWaitForStateReportsAStateThatRevertsWithinSettle(t *testing.T) {
+	err := waitForState(context.Background(), states(true, false, false, true), false, time.Second, time.Millisecond)
+	if !errors.Is(err, errReverted) {
+		t.Fatalf("err=%v, want errReverted", err)
+	}
+}
+
+func TestWaitForStateEndsWithTheContext(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if err := waitForState(ctx, states(true), false, 0, time.Millisecond); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err=%v, want the context's deadline", err)
+	}
+}

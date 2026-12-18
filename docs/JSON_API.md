@@ -81,9 +81,13 @@ when nothing is found. `inspect` returns one device.
 - `identification`, `properties`, and `capabilities` come from drivers and
   from standard sources. A capability whose `status` is not `available` must
   not be offered to users.
-- Optional fields, such as `rssi`, `services`, `manufacturer_data`,
-  `service_data`, `information`, `possible_matches`, and `last_seen_at`, are
-  omitted when unknown.
+- Optional fields, such as `rssi`, `vendor_id`, `product_id`, `services`,
+  `manufacturer_data`, `service_data`, `information`, `possible_matches`, and
+  `last_seen_at`, are omitted when unknown.
+- `vendor_id` and `product_id` are integers from the device's Device ID
+  record. Only macOS reports them today, read from `system_profiler`. The
+  vendor ID may be a Bluetooth SIG company ID (Apple is `76`, `0x004C`) or a
+  USB vendor ID.
 
 ### Properties: `get`, `set`, `watch`
 

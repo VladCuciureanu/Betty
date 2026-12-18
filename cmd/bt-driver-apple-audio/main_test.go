@@ -117,6 +117,26 @@ func TestInspectIdentifiesSavedAppleAudioWithoutConnecting(t *testing.T) {
 	}
 }
 
+func TestTheReportedProductIDNamesTheModelEvenWhenRenamed(t *testing.T) {
+	apple, product := uint16(0x004c), uint16(0x2024)
+	enrichments := inspectDevices(t, protocol.PurposeList, protocol.Device{ID: "renamed", Name: "Living Room", Paired: true, VendorID: &apple, ProductID: &product})
+	identity := enrichments["renamed"].Identification
+	if identity == nil || identity.Model != "AirPods Pro (2nd generation, USB-C)" || identity.Confidence != "model" {
+		t.Fatalf("identity=%#v", identity)
+	}
+	if _, ok := enrichments["renamed"].Capabilities["noise_control"]; !ok {
+		t.Error("the model's capabilities are missing")
+	}
+}
+
+func TestAnotherVendorsProductIDIsIgnored(t *testing.T) {
+	sony, product := uint16(0x054c), uint16(0x2024)
+	enrichments := inspectDevices(t, protocol.PurposeList, protocol.Device{ID: "pad", Name: "AirPods Pro", Paired: true, VendorID: &sony, ProductID: &product})
+	if identity := enrichments["pad"].Identification; identity == nil || identity.Confidence != "name" {
+		t.Fatalf("identity=%#v", identity)
+	}
+}
+
 func TestAppleAudioCapabilitiesUseGenericPropertyTypes(t *testing.T) {
 	capabilities := appleAudioCapabilities(appleAudioModels[0x1420])
 	if capabilities["battery"].Kind != "battery" || capabilities["noise_control"].Kind != "enum" {
@@ -535,5 +555,56 @@ func TestWithoutAAPNoiseControlIsUnsupportedAndBatteryComesFromAdvertisements(t 
 	host.Close()
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+// batteryReadLookups reads the battery of a connected AirPods Pro with the
+// given stored keyring and returns how often the system keychain was asked.
+func batteryReadLookups(t *testing.T, storage map[string]string) int {
+	t.Helper()
+	withAAP(t, "")
+	lookups := 0
+	original := systemKeys
+	systemKeys = func(protocol.Device) (appleAudioKeys, error) {
+		lookups++
+		return appleAudioKeys{}, fmt.Errorf("no access")
+	}
+	t.Cleanup(func() { systemKeys = original })
+	host, child := net.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		defer child.Close()
+		done <- protocol.Driver{Manifest: manifest, Inspect: inspect, Get: get, Set: set}.Run(nil, child, child)
+	}()
+	betty := &fakeBetty{
+		t:       t,
+		encoder: json.NewEncoder(host),
+		decoder: json.NewDecoder(host),
+		storage: storage,
+		packets: []string{"040004000400030401590201020158020108012a0101"},
+	}
+	devices := []protocol.Device{{ID: "classic", Name: "AirPods Pro", Connected: true}}
+	if got := betty.request(protocol.Request{ID: "1", Method: protocol.MethodGet, DeviceID: "classic", Property: "battery", Devices: devices}); got.Error != "" {
+		t.Fatalf("battery read failed: %+v", got)
+	}
+	host.Close()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	return lookups
+}
+
+// Each System keychain lookup may ask for an administrator's password, so a
+// device whose keys are stored must never cause one.
+func TestKnownKeysAreNotLookedUpInTheKeychainAgain(t *testing.T) {
+	stored := map[string]string{keyringStorageKey: `{"version":1,"keys":[{"device_id":"classic","irk":"00112233445566778899aabbccddeeff","enc":"ffeeddccbbaa99887766554433221100"}]}`}
+	if lookups := batteryReadLookups(t, stored); lookups != 0 {
+		t.Fatalf("the keychain was asked %d times for keys already stored", lookups)
+	}
+}
+
+func TestUnknownKeysAreLookedUpInTheKeychain(t *testing.T) {
+	if lookups := batteryReadLookups(t, map[string]string{}); lookups != 1 {
+		t.Fatalf("the keychain was asked %d times, want 1", lookups)
 	}
 }

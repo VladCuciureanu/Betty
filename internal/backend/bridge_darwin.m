@@ -16,6 +16,19 @@ static char *bettyCopyString(NSString *value) {
 	return strdup(utf8 ? utf8 : "");
 }
 
+// Private API: while a device is connected, IOBluetooth's public name
+// is the one the device reports, such as "AirPods Pro", not the name the
+// user gave it in System Settings. The undocumented getDisplayName returns
+// the latter, which macOS itself shows; without it, the public name is used.
+static NSString *bettyDisplayName(IOBluetoothDevice *device) {
+	SEL displayName = NSSelectorFromString(@"getDisplayName");
+	if ([device respondsToSelector:displayName]) {
+		id value = [device performSelector:displayName];
+		if ([value isKindOfClass:[NSString class]] && [value length] > 0) return value;
+	}
+	return device.nameOrAddress;
+}
+
 static IOBluetoothDevice *bettyDevice(const char *address) {
 	if (!address) return nil;
 	NSString *value = [NSString stringWithUTF8String:address];
@@ -31,7 +44,7 @@ betty_device *betty_copy_paired_devices(int *count) {
 		if (!out) return NULL;
 		int n = 0;
 		for (IOBluetoothDevice *device in paired) {
-			out[n].name = bettyCopyString(device.nameOrAddress);
+			out[n].name = bettyCopyString(bettyDisplayName(device));
 			out[n].address = bettyCopyString(device.addressString);
 			out[n].connected = device.isConnected ? 1 : 0;
 			out[n].paired = device.isPaired ? 1 : 0;
@@ -123,7 +136,7 @@ betty_device *betty_inquiry(int timeout_ms, int *cancel, int *count, int *status
 		}
 		int n = 0;
 		for (IOBluetoothDevice *device in found) {
-			out[n].name = bettyCopyString(device.nameOrAddress);
+			out[n].name = bettyCopyString(bettyDisplayName(device));
 			out[n].address = bettyCopyString(device.addressString);
 			out[n].connected = device.isConnected ? 1 : 0;
 			out[n].paired = device.isPaired ? 1 : 0;

@@ -37,6 +37,16 @@ func (k *appleAudioKeyring) Upsert(value appleAudioKeys) {
 	k.Keys = append(k.Keys, value)
 }
 
+// Has reports whether the keyring holds keys for deviceID.
+func (k *appleAudioKeyring) Has(deviceID string) bool {
+	for _, keys := range k.Keys {
+		if keys.DeviceID == deviceID && keys.IRK != "" && keys.ENC != "" {
+			return true
+		}
+	}
+	return false
+}
+
 func loadKeyring(host *protocol.Session) (appleAudioKeyring, error) {
 	keyring, _, err := loadStoredKeyring(host, keyringStorageKey)
 	return keyring, err

@@ -299,6 +299,7 @@ What Betty tells a driver about a device.
 | `connected` | boolean | Connected through the operating system. |
 | `rssi` | integer | Signal strength in dBm, when recently seen. |
 | `services` | array of strings | Advertised or SDP service UUIDs. Letter case and hyphenation vary; normalize before comparing. |
+| `vendor_id`, `product_id` | integer | The device's Device ID record, when the OS reports it (on macOS, from `system_profiler`). The vendor ID may be a Bluetooth SIG company ID or a USB vendor ID, so match hints don't compare it with `company_ids`. |
 | `manufacturer_data` | array of `{company_id, data}` | Advertisement manufacturer data. `company_id` is the Bluetooth SIG company identifier as an integer; `data` is lowercase hex. |
 | `service_data` | array of `{uuid, data}` | Advertisement service data; `data` is lowercase hex. |
 | `endpoints` | array of `{id, transport, address}` | Observations of this device. `transport` is `os`, `ble`, or `classic`. |
