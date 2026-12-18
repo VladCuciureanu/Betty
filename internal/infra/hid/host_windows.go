@@ -101,7 +101,7 @@ func (h *Host) collection(id string) (*openCollection, error) {
 	defer h.mu.Unlock()
 	open, ok := h.handles[id]
 	if !ok {
-		return nil, domain.NewError(domain.CodeUsage, "unknown HID handle %q", id)
+		return nil, domain.NewError(domain.CodeNotFound, "HID handle %q is not open", id)
 	}
 	return open, nil
 }
@@ -151,7 +151,7 @@ func (h *Host) CloseHID(_ context.Context, id string) error {
 	delete(h.handles, id)
 	h.mu.Unlock()
 	if !ok {
-		return domain.NewError(domain.CodeUsage, "unknown HID handle %q", id)
+		return domain.NewError(domain.CodeNotFound, "HID handle %q is not open", id)
 	}
 	return windows.CloseHandle(open.handle)
 }
@@ -176,6 +176,9 @@ func overlapped(ctx context.Context, handle windows.Handle, start func(*windows.
 			windows.CancelIoEx(handle, &o)
 			var n uint32
 			windows.GetOverlappedResult(handle, &o, &n, true)
+			if errors.Is(ctx.Err(), context.Canceled) {
+				return 0, ctx.Err()
+			}
 			return 0, domain.NewError(domain.CodeTimeout, "the HID device sent no report in time")
 		}
 	}

@@ -51,8 +51,12 @@ func connect(setup cli.Setup) (*app.Service, func(), error) {
 	manager.SetHIDHost(hid.New())
 	// One process per driver serves the whole command.
 	manager.SetReuse(true)
-	manager.OnInspectError = func(ctx context.Context, id string, err error) {
-		app.ReporterFrom(ctx).Warn("driver %s failed to inspect devices: %v", id, err)
+	manager.OnDriverError = func(ctx context.Context, id, during string, err error) {
+		if id == "" {
+			app.ReporterFrom(ctx).Warn("could not list drivers to %s: %v", during, err)
+			return
+		}
+		app.ReporterFrom(ctx).Warn("driver %s failed to %s: %v", id, during, err)
 	}
 	manager.OnDriverWarning = func(ctx context.Context, _, message string) {
 		app.ReporterFrom(ctx).Warn("%s", message)

@@ -171,29 +171,38 @@ type DeviceEvent struct {
 }
 
 // WatchDevices polls the OS's known devices, which needs no scan, and
-// reports a snapshot and then each change, until ctx ends.
-func (s *Service) WatchDevices(ctx context.Context, interval time.Duration, emit func(DeviceEvent)) error {
+// reports a snapshot and then each change, until ctx ends or emit fails.
+// The devices are those List returns: merged, with batteries and what
+// drivers add.
+func (s *Service) WatchDevices(ctx context.Context, interval time.Duration, emit func(DeviceEvent) error) error {
 	var previous map[string]domain.Device
 	for {
-		devices, err := s.ports.Radio.List(ctx)
+		raw, err := s.ports.Radio.List(ctx)
 		if ctx.Err() != nil {
 			return nil
 		}
+		var events []DeviceEvent
 		if err != nil {
-			emit(DeviceEvent{Warning: "listing devices failed, retrying: " + err.Error()})
+			events = append(events, DeviceEvent{Warning: "listing devices failed, retrying: " + err.Error()})
 		} else {
+			devices := s.enrich(ctx, raw, InspectList)
 			current := map[string]domain.Device{}
 			for _, d := range devices {
 				current[d.ID] = d
 			}
 			if previous == nil {
-				emit(DeviceEvent{Event: "snapshot", Devices: nonNil(devices)})
+				events = append(events, DeviceEvent{Event: "snapshot", Devices: nonNil(devices)})
 			} else {
 				for _, change := range domain.DeviceChanges(previous, current) {
-					emit(DeviceEvent{Event: change.Event, Device: &change.Device})
+					events = append(events, DeviceEvent{Event: change.Event, Device: &change.Device})
 				}
 			}
 			previous = current
+		}
+		for _, e := range events {
+			if err := emit(e); err != nil {
+				return err
+			}
 		}
 		select {
 		case <-ctx.Done():

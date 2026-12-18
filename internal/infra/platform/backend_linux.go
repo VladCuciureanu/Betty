@@ -5,7 +5,6 @@ package platform
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -146,13 +145,17 @@ func (b *linuxBackend) Pair(ctx context.Context, d domain.Device) error {
 		}
 		return translateDBus(callErr)
 	}
-	return b.waitProperty(ctx, path, "Paired", true)
+	return b.waitProperty(ctx, path, "Paired", true, 0)
 }
 func (b *linuxBackend) Connect(ctx context.Context, d domain.Device) error {
 	return b.deviceCall(ctx, d, "Connect", "Connected", true)
 }
 func (b *linuxBackend) Disconnect(ctx context.Context, d domain.Device) error {
-	return b.deviceCall(ctx, d, "Disconnect", "Connected", false)
+	err := b.deviceCall(ctx, d, "Disconnect", "Connected", false)
+	if errors.Is(err, errReverted) {
+		return reverted(d.Name, "put it away, or stop its reconnecting from your desktop's Bluetooth settings")
+	}
+	return err
 }
 func (b *linuxBackend) Unpair(ctx context.Context, d domain.Device) error {
 	path, err := endpointPath(d)
@@ -174,27 +177,23 @@ func (b *linuxBackend) deviceCall(ctx context.Context, d domain.Device, method, 
 	if err := translateDBus(b.conn.Object(bluezService, path).CallWithContext(ctx, "org.bluez.Device1."+method, 0).Err); err != nil {
 		return err
 	}
-	return b.waitProperty(ctx, path, property, desired)
+	settle := time.Duration(0)
+	if method == "Disconnect" {
+		settle = disconnectSettle
+	}
+	return b.waitProperty(ctx, path, property, desired, settle)
 }
 
-func (b *linuxBackend) waitProperty(ctx context.Context, path dbus.ObjectPath, property string, desired bool) error {
-	ticker := time.NewTicker(100 * time.Millisecond)
-	defer ticker.Stop()
-	for {
+func (b *linuxBackend) waitProperty(ctx context.Context, path dbus.ObjectPath, property string, desired bool, settle time.Duration) error {
+	return waitForState(ctx, func() (bool, error) {
 		var value dbus.Variant
 		err := b.conn.Object(bluezService, path).CallWithContext(ctx, "org.freedesktop.DBus.Properties.Get", 0, "org.bluez.Device1", property).Store(&value)
 		if err != nil {
-			return translateDBus(err)
+			return false, translateDBus(err)
 		}
-		if current, ok := value.Value().(bool); ok && current == desired {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-ticker.C:
-		}
-	}
+		current, _ := value.Value().(bool)
+		return current, nil
+	}, desired, settle, 100*time.Millisecond)
 }
 
 func (b *linuxBackend) waitRemoved(ctx context.Context, path dbus.ObjectPath) error {
@@ -284,7 +283,11 @@ func translateDBus(err error) error {
 			return domain.NewError(code, "BlueZ: %v (%s)", err, name)
 		}
 	}
-	return fmt.Errorf("BlueZ: %w", err)
+	// An error BlueZ doesn't name, or a bus failure: Bluetooth itself is
+	// unavailable, as macOS and Windows report their unknown failures.
+	e := domain.NewError(domain.CodeUnavailable, "BlueZ: %v", err)
+	e.Cause = err
+	return e
 }
 
 // dbusName returns the D-Bus error name of err, or "". godbus returns both

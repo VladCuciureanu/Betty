@@ -79,7 +79,25 @@ func newPlatformBackend(PairingIO) Backend { return &windowsBackend{} }
 func (*windowsBackend) Capabilities() domain.Capabilities {
 	return domain.Capabilities{Scan: domain.Supported, Pair: domain.Supported, Unpair: domain.Supported, Connect: domain.Supported, Disconnect: domain.Supported, GATT: domain.Supported}
 }
-func (b *windowsBackend) Scan(context.Context) ([]domain.Device, error) { return b.enumerate(true) }
+func (b *windowsBackend) Scan(ctx context.Context) ([]domain.Device, error) {
+	// An inquiry blocks for its fixed length and can't be cancelled, so stop
+	// waiting when ctx ends; the inquiry finishes on its own.
+	type result struct {
+		devices []domain.Device
+		err     error
+	}
+	done := make(chan result, 1)
+	go func() {
+		devices, err := b.enumerate(true)
+		done <- result{devices, err}
+	}()
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case r := <-done:
+		return r.devices, r.err
+	}
+}
 func (b *windowsBackend) List(context.Context) ([]domain.Device, error) { return b.enumerate(false) }
 func (b *windowsBackend) Pair(ctx context.Context, d domain.Device) error {
 	if err := loadBthprops(); err != nil {
@@ -125,39 +143,33 @@ func (b *windowsBackend) Unpair(ctx context.Context, d domain.Device) error {
 }
 
 func (b *windowsBackend) waitPaired(ctx context.Context, address uint64, desired bool) error {
-	return b.waitState(ctx, address, desired, func(d domain.Device) bool { return d.Paired })
+	return b.waitState(ctx, address, desired, 0, func(d domain.Device) bool { return d.Paired })
 }
 
 func (b *windowsBackend) waitConnected(ctx context.Context, address uint64, desired bool) error {
-	return b.waitState(ctx, address, desired, func(d domain.Device) bool { return d.Connected })
+	settle := time.Duration(0)
+	if !desired {
+		settle = disconnectSettle
+	}
+	return b.waitState(ctx, address, desired, settle, func(d domain.Device) bool { return d.Connected })
 }
 
-// waitState polls until state(device) reaches desired.
-func (b *windowsBackend) waitState(ctx context.Context, address uint64, desired bool, state func(domain.Device) bool) error {
-	ticker := time.NewTicker(100 * time.Millisecond)
-	defer ticker.Stop()
-	for {
+// waitState polls until state(device) reaches desired and has held it for
+// settle.
+func (b *windowsBackend) waitState(ctx context.Context, address uint64, desired bool, settle time.Duration, state func(domain.Device) bool) error {
+	formatted := formatWindowsAddress(address)
+	return waitForState(ctx, func() (bool, error) {
 		devices, err := b.enumerate(false)
 		if err != nil {
-			return err
+			return false, err
 		}
-		current := false
-		formatted := formatWindowsAddress(address)
 		for _, device := range devices {
 			if device.ID == "windows:"+formatted {
-				current = state(device)
-				break
+				return state(device), nil
 			}
 		}
-		if current == desired {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-ticker.C:
-		}
-	}
+		return false, nil
+	}, desired, settle, 100*time.Millisecond)
 }
 
 // Connect and Disconnect work for Bluetooth audio devices only, through
@@ -181,7 +193,11 @@ func (b *windowsBackend) setConnected(ctx context.Context, d domain.Device, conn
 	if err := setAudioConnection(formatWindowsAddress(info.Address), connect); err != nil {
 		return err
 	}
-	return b.waitConnected(ctx, info.Address, connect)
+	err = b.waitConnected(ctx, info.Address, connect)
+	if errors.Is(err, errReverted) {
+		return reverted(d.Name, "put it away, or turn off its automatic reconnection in Windows' Bluetooth settings")
+	}
+	return err
 }
 func (*windowsBackend) enumerate(inquiry bool) ([]domain.Device, error) {
 	if err := loadBthprops(); err != nil {

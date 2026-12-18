@@ -15,6 +15,11 @@ type Host struct{}
 
 func New() *Host { return &Host{} }
 
+// Unavailable tells drivers up front that HID calls fail here.
+func (*Host) Unavailable() []protocol.UnavailableChannel {
+	return []protocol.UnavailableChannel{{Channel: protocol.PermissionHID, Reason: "HID host calls are supported only on Windows so far"}}
+}
+
 func unsupported() error {
 	return domain.NewError(domain.CodeUnsupported, "HID host calls are supported only on Windows so far")
 }

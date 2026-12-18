@@ -61,7 +61,7 @@ for the same command, so the JSON API stays one vocabulary:
 | `gatt.write` | `device`, `characteristic`, `data` (hex), `service` and `without_response` (optional) | as the CLI |
 | `gatt.read_descriptor`, `gatt.write_descriptor` | `device`, `characteristic`, `descriptor`, and `data` (hex) to write | as the CLI |
 | `subscribe` | one of `device` + `property`, `device` + `characteristic`, or `devices: true`; `interval_ms` (optional) | events, then a response when it ends |
-| `cancel` | `request` (an ID) | `cancelled: true`; the cancelled request then responds with `canceled` |
+| `cancel` | `request` (an ID) | `cancelled: true`; the cancelled request then responds with `canceled`. An ID that is not running gets `usage` |
 
 Every request may set `timeout_ms`; the default is `--timeout`, 10 seconds.
 `device` is a query as on the command line (ID, address or name), so
@@ -77,8 +77,10 @@ ambiguity is reported the same way.
 A failed request gets a response with `error`, shaped exactly like the CLI's
 error envelope (`code`, `message`, `retryable`, `details`). A capability that
 needs a connection is refused for a disconnected device with
-`device_disconnected`, as on the command line. Errors never end the session;
-only a malformed line does, with a final `error` response whose `id` is empty.
+`device_disconnected`, as on the command line. Errors never end the session,
+and neither does a malformed line: it gets a `usage` error response, with the
+line's `id` when it has one, and the session reads on. Only a line longer
+than 1 MiB, which cannot be resynchronised, ends the session.
 
 What the CLI prints as warnings on stderr, such as a driver's note that it
 switched a controller's reports, goes in the response's `warnings` array.

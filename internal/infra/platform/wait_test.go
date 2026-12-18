@@ -9,13 +9,13 @@ import (
 
 // states returns a state function that yields values in order, then keeps
 // returning the last one.
-func states(values ...bool) func() bool {
-	return func() bool {
+func states(values ...bool) func() (bool, error) {
+	return func() (bool, error) {
 		v := values[0]
 		if len(values) > 1 {
 			values = values[1:]
 		}
-		return v
+		return v, nil
 	}
 }
 
@@ -44,5 +44,12 @@ func TestWaitForStateEndsWithTheContext(t *testing.T) {
 	defer cancel()
 	if err := waitForState(ctx, states(true), false, 0, time.Millisecond); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("err=%v, want the context's deadline", err)
+	}
+}
+
+func TestWaitForStateReturnsAFailedRead(t *testing.T) {
+	failed := errors.New("bus gone")
+	if err := waitForState(context.Background(), func() (bool, error) { return false, failed }, true, 0, time.Millisecond); !errors.Is(err, failed) {
+		t.Fatalf("err=%v", err)
 	}
 }

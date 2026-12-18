@@ -364,3 +364,19 @@ func TestAPathDriversManifestIsReadOnceUntilTheFileChanges(t *testing.T) {
 		t.Fatal("a changed driver kept its old manifest")
 	}
 }
+
+func TestAnUnreadableDriverDirectoryIsReported(t *testing.T) {
+	m := newTestManager(t)
+	if err := os.WriteFile(filepath.Join(m.root, "not-a-dir"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m.root = filepath.Join(m.root, "not-a-dir")
+	var reported []string
+	m.OnDriverError = func(_ context.Context, id, during string, err error) {
+		reported = append(reported, id+"|"+during)
+	}
+	m.InspectFor(context.Background(), []domain.Device{{ID: "device"}}, "scan")
+	if len(reported) != 1 || reported[0] != "|inspect devices" {
+		t.Fatalf("reported=%q", reported)
+	}
+}

@@ -161,22 +161,18 @@ func darwinCall(ctx context.Context, d domain.Device, operation string, agent *p
 	c := C.CString(address)
 	defer C.free(unsafe.Pointer(c))
 	desired := true
-	state := func() bool { return C.betty_is_connected(c) != 0 }
+	state := func() (bool, error) { return C.betty_is_connected(c) != 0, nil }
 	switch operation {
 	case "pair":
-		state = func() bool { return C.betty_is_paired(c) != 0 }
+		state = func() (bool, error) { return C.betty_is_paired(c) != 0, nil }
 	case "unpair":
-		state, desired = func() bool { return C.betty_is_paired(c) != 0 }, false
+		state, desired = func() (bool, error) { return C.betty_is_paired(c) != 0, nil }, false
 	case "disconnect":
 		desired = false
 	}
-	settle := time.Duration(0)
-	if operation == "disconnect" {
-		settle = disconnectSettle
-	}
-	err := waitForState(ctx, state, desired, settle, 100*time.Millisecond)
+	err := waitForState(ctx, state, desired, settleFor(operation), 100*time.Millisecond)
 	if errors.Is(err, errReverted) {
-		return domain.NewError(domain.CodeInteraction, "%s reconnected right after disconnecting, as AirPods do while worn; put it away or disconnect it from Control Center", d.Name)
+		return reverted(d.Name, "put it away or disconnect it from Control Center")
 	}
 	return err
 }

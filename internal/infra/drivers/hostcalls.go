@@ -59,13 +59,28 @@ func (m *Manager) closeSession(s *hostSession) {
 		release(func(ctx context.Context) error { return m.stream(key.transport).close(ctx, key.id) })
 	}
 	for _, sub := range s.subscriptions {
-		sub.stop()
+		bounded(sub.stop)
 	}
 	for _, conn := range s.gatt {
-		_ = conn.Close()
+		bounded(func() { _ = conn.Close() })
 	}
 	for id := range s.hid {
 		release(func(ctx context.Context) error { return m.hid.CloseHID(ctx, id) })
+	}
+}
+
+// bounded runs f, a release that takes no context, but waits for it no
+// longer than channelCloseTimeout, so a stuck Bluetooth stack can't hold up
+// the end of a request.
+func bounded(f func()) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f()
+	}()
+	select {
+	case <-done:
+	case <-time.After(channelCloseTimeout):
 	}
 }
 

@@ -152,7 +152,7 @@ $ bt --json adapter power maybe
 exit 2
 --- stdout
 --- stderr
-{"schema_version":1,"error":{"code":"usage","message":"bt adapter power takes on or off, not \"maybe\"","retryable":false}}
+{"schema_version":1,"error":{"code":"usage","message":"the adapter setting power takes on or off, not \"maybe\"","retryable":false}}
 
 $ bt --json gatt Sensor services
 exit 0
@@ -444,7 +444,7 @@ $ bt adapter power maybe
 exit 2
 --- stdout
 --- stderr
-bt: bt adapter power takes on or off, not "maybe"
+bt: the adapter setting power takes on or off, not "maybe"
 
 $ bt gatt Sensor services
 exit 0

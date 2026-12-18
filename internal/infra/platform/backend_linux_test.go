@@ -20,6 +20,7 @@ func TestTranslateDBus(t *testing.T) {
 		"org.freedesktop.DBus.Error.NoReply":        domain.CodeTimeout,
 		"org.bluez.Error.InProgress":                domain.CodeUnavailable,
 		"org.bluez.Error.Failed":                    domain.CodeDisconnected,
+		"org.example.Error.Unheard":                 domain.CodeUnavailable, // unknown names, as on macOS and Windows
 	}
 	for name, want := range cases {
 		for _, err := range []error{dbus.NewError(name, []any{"detail"}), *dbus.NewError(name, nil)} {

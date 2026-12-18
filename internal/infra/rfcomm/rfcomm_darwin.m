@@ -101,6 +101,9 @@ long long betty_rfcomm_open(const char *address, const char *serviceUUID, int *e
 		IOBluetoothRFCOMMChannel *channel = nil;
 		IOReturn result = [device openRFCOMMChannelSync:&channel withChannelID:channelID delegate:record];
 		if (result != kIOReturnSuccess) {
+			// The channel may outlive this failure; it must not call back
+			// into a freed record.
+			[channel setDelegate:nil];
 			[record release];
 			*error = result;
 			return 0;
@@ -166,6 +169,14 @@ int betty_rfcomm_close(long long identifier) {
 			return kIOReturnNotFound;
 		}
 		IOReturn result = [record.channel closeChannel];
+		// IOBluetooth doesn't retain its delegate, and the channel can
+		// outlive the record: detach it before the record goes, then wake
+		// any read still waiting, which no closed callback will do now.
+		[record.channel setDelegate:nil];
+		[record.condition lock];
+		record.closed = YES;
+		[record.condition broadcast];
+		[record.condition unlock];
 		[record release];
 		return (int)result;
 	}

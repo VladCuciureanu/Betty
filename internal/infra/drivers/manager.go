@@ -30,10 +30,12 @@ type Manager struct {
 	// Zero values select the defaults in process.go; tests shorten them.
 	inspectTimeout time.Duration
 	exitGrace      time.Duration
-	// OnInspectError, when set, receives each driver failure during inspect.
-	// Inspect failures never fail the command, so this is how they surface.
-	// The context is the one the failing request ran with.
-	OnInspectError func(ctx context.Context, driverID string, err error)
+	// OnDriverError, when set, receives each driver failure that Betty
+	// works around rather than returns: a driver that fails to inspect
+	// devices, or to take a watch that then falls back to polling. during
+	// names the work, such as "inspect devices". driverID is empty when the
+	// installed drivers could not be listed at all.
+	OnDriverError func(ctx context.Context, driverID, during string, err error)
 	// OnDriverLog, when set, receives each line a driver writes to stderr,
 	// up to 64 KiB per driver process. Otherwise stderr is discarded.
 	OnDriverLog func(driverID, line string)
@@ -110,6 +112,12 @@ func (m *Manager) hostInfo() *protocol.HostInfo {
 	return info
 }
 
+func (m *Manager) driverError(ctx context.Context, driverID, during string, err error) {
+	if m.OnDriverError != nil {
+		m.OnDriverError(ctx, driverID, during, err)
+	}
+}
+
 // lazyHostInfo returns hostInfo, gathered once on first use, for the
 // requests of one command: asking a host can be slow, such as enumerating
 // devices on Windows.
@@ -121,7 +129,10 @@ func (m *Manager) Inspect(ctx context.Context, devices []domain.Device) []domain
 	return m.InspectFor(ctx, devices, "scan")
 }
 func (m *Manager) InspectFor(ctx context.Context, devices []domain.Device, purpose string) []domain.Device {
-	installed, _ := m.List()
+	installed, err := m.List()
+	if err != nil {
+		m.driverError(ctx, "", "inspect devices", err)
+	}
 	host := m.lazyHostInfo()
 	for _, item := range installed {
 		if ctx.Err() != nil {
@@ -133,9 +144,7 @@ func (m *Manager) InspectFor(ctx context.Context, devices []domain.Device, purpo
 		}
 		response, err := m.call(ctx, item, protocol.Request{Protocol: protocol.Version, Type: protocol.TypeRequest, ID: "1", Method: protocol.MethodInspect, Purpose: purpose, Devices: wireDevices(devices), Host: host()}, m.inspectBudget())
 		if err != nil {
-			if m.OnInspectError != nil {
-				m.OnInspectError(ctx, item.ID, err)
-			}
+			m.driverError(ctx, item.ID, "inspect devices", err)
 			continue
 		}
 		m.relayWarnings(ctx, item.ID, response.Enrichments)
@@ -145,7 +154,9 @@ func (m *Manager) InspectFor(ctx context.Context, devices []domain.Device, purpo
 }
 
 // Property asks installed drivers to perform a generic property operation.
-// Drivers that do not own the selected device return no enrichment.
+// Drivers that do not own the selected device, or don't provide property,
+// return no enrichment; when every driver asked declines that way or with
+// unsupported, the error is a Declined.
 func (m *Manager) Property(ctx context.Context, devices []domain.Device, method, deviceID, property string, value json.RawMessage) ([]domain.Device, bool, error) {
 	installed, err := m.List()
 	if err != nil {
@@ -181,6 +192,11 @@ func (m *Manager) Property(ctx context.Context, devices []domain.Device, method,
 		}
 		if _, ok := response.Enrichments[deviceID]; ok {
 			handled = true
+		} else if declined == nil {
+			// A driver that matched the device but says nothing about this
+			// property doesn't provide it: a decline, not a device no
+			// driver knows, which a scan might change.
+			declined = domain.NewError(domain.CodeUnsupported, "%s does not provide %q for this device", item.Name, property)
 		}
 		m.relayWarnings(ctx, item.ID, response.Enrichments)
 		devices = domain.ApplyEnrichments(devices, domainEnrichments(item.ID, response.Enrichments))
