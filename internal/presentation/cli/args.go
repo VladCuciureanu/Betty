@@ -1,4 +1,4 @@
-package app
+package cli
 
 import (
 	"context"
@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/vladcuciureanu/betty/internal/domain"
-	"github.com/vladcuciureanu/betty/internal/output"
 )
 
 const (
@@ -21,7 +20,7 @@ const (
 // options holds every flag. Flags may appear anywhere on the command line;
 // "--" ends flag parsing.
 type options struct {
-	mode           output.Mode
+	mode           Mode
 	verbose        bool
 	nonInteractive bool
 	timeout        time.Duration
@@ -108,9 +107,9 @@ func parseArgs(args []string) (options, []string, error) {
 	// usage error is rendered as JSON when --json was given.
 	switch {
 	case jsonOut:
-		o.mode = output.JSON
+		o.mode = JSON
 	case quiet:
-		o.mode = output.Quiet
+		o.mode = Quiet
 	}
 	if jsonOut && quiet {
 		fail("--json and --quiet cannot be combined")
@@ -169,7 +168,7 @@ type command struct {
 	details string // optional, shown by bt help <command>
 	minArgs int
 	maxArgs int // -1 for unlimited
-	run     func(a *application, ctx context.Context, args []string) error
+	run     func(c *cli, ctx context.Context, args []string) error
 	// streams reports whether the invocation runs until cancelled, so the
 	// global deadline must not apply.
 	streams func(args []string) bool

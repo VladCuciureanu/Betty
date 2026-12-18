@@ -1,4 +1,4 @@
-package app
+package cli
 
 import (
 	"bytes"
@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/vladcuciureanu/betty/internal/app"
+	"github.com/vladcuciureanu/betty/internal/presentation/jsonapi"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,7 +18,6 @@ import (
 	"github.com/vladcuciureanu/betty/internal/domain"
 	"github.com/vladcuciureanu/betty/internal/driver"
 	"github.com/vladcuciureanu/betty/internal/hidbattery"
-	"github.com/vladcuciureanu/betty/internal/output"
 )
 
 type fakeBackend struct {
@@ -128,6 +129,24 @@ func (h fakeHID) Batteries(context.Context) ([]hidbattery.Observation, error) {
 	return h.observations, nil
 }
 
+// fakes connects bt to fake infrastructure.
+func fakes(radio app.Radio, gatt app.GATT, batteries hidbattery.Provider) Connect {
+	return func(Setup) (*app.Service, func(), error) {
+		return newService(radio, gatt, batteries, nil), nil, nil
+	}
+}
+
+func newService(radio app.Radio, gatt app.GATT, batteries hidbattery.Provider, drivers app.Drivers) *app.Service {
+	ports := app.Ports{Radio: radio, GATT: gatt, Drivers: drivers}
+	if batteries != nil {
+		ports.Batteries = hidbattery.Source{Provider: batteries}
+	}
+	if adapters, ok := radio.(app.AdapterControl); ok {
+		ports.Adapters = adapters
+	}
+	return app.New(ports)
+}
+
 // harness runs bt against fakes and captures both streams.
 type harness struct {
 	backend *fakeBackend
@@ -144,9 +163,7 @@ func newHarness() *harness {
 func (h *harness) run(args ...string) int {
 	h.stdout.Reset()
 	h.stderr.Reset()
-	return run(args, &h.stdout, &h.stderr, "test", func(a *application) {
-		a.backend, a.ble, a.hid = h.backend, h.ble, h.hid
-	})
+	return Main(args, nil, &h.stdout, &h.stderr, "test", fakes(h.backend, h.ble, h.hid))
 }
 
 // data decodes the single JSON envelope on stdout into v.
@@ -167,12 +184,12 @@ func (h *harness) data(t *testing.T, v any) {
 func (h *harness) errorCode(t *testing.T) domain.ErrorCode {
 	t.Helper()
 	var envelope struct {
-		Error domain.Error `json:"error"`
+		Error jsonapi.Error `json:"error"`
 	}
 	if err := json.Unmarshal(h.stderr.Bytes(), &envelope); err != nil {
 		t.Fatalf("stderr is not a JSON error: %v\n%s", err, h.stderr.String())
 	}
-	return envelope.Error.Code
+	return domain.ErrorCode(envelope.Error.Code)
 }
 
 func classicDevice(id, name, address string) domain.Device {
@@ -190,7 +207,7 @@ func TestGetUsesKnownDevicesWithoutScanning(t *testing.T) {
 	if code := h.run("--json", "get", "Sensor", "battery"); code != 0 {
 		t.Fatalf("code=%d stderr=%s", code, h.stderr.String())
 	}
-	var result propertyResult
+	var result jsonapi.PropertyResult
 	h.data(t, &result)
 	if result.Property != "battery" || string(result.Value) != `{"level":89}` || result.Unit != "%" {
 		t.Fatalf("result=%+v", result)
@@ -208,7 +225,7 @@ func TestGetScansWhenTheKnownDeviceLacksABLEEndpoint(t *testing.T) {
 	if code := h.run("--json", "get", "Headphones", "battery"); code != 0 {
 		t.Fatalf("code=%d stderr=%s", code, h.stderr.String())
 	}
-	var result propertyResult
+	var result jsonapi.PropertyResult
 	h.data(t, &result)
 	if result.DeviceID != "os:1" || string(result.Value) != `{"level":70}` {
 		t.Fatalf("the BLE endpoint was not merged into the OS device: %+v", result)
@@ -247,9 +264,9 @@ func TestMutationsReportVerifiedStateAndAreIdempotent(t *testing.T) {
 	if code := h.run("--json", "connect", "Speaker"); code != 0 {
 		t.Fatalf("code=%d stderr=%s", code, h.stderr.String())
 	}
-	var result mutationResult
+	var result jsonapi.Mutation
 	h.data(t, &result)
-	if result != (mutationResult{DeviceID: "os:1", Name: "Speaker", Action: "connect", Changed: true, Paired: true, Connected: true}) {
+	if result != (jsonapi.Mutation{DeviceID: "os:1", Name: "Speaker", Action: "connect", Changed: true, Paired: true, Connected: true}) {
 		t.Fatalf("result=%+v", result)
 	}
 	device.Connected = true
@@ -288,7 +305,7 @@ func TestScanWarnsWhenOneSourceFails(t *testing.T) {
 	if code := h.run("--json", "scan"); code != 0 {
 		t.Fatalf("code=%d stderr=%s", code, h.stderr.String())
 	}
-	var devices []domain.Device
+	var devices []jsonapi.Device
 	h.data(t, &devices)
 	if len(devices) != 1 {
 		t.Fatalf("devices=%+v", devices)
@@ -312,7 +329,7 @@ func TestStandardDeviceInformationProperty(t *testing.T) {
 	if code := h.run("--json", "get", "Sensor", "firmware_version"); code != 0 {
 		t.Fatalf("code=%d stderr=%s", code, h.stderr.String())
 	}
-	var result propertyResult
+	var result jsonapi.PropertyResult
 	h.data(t, &result)
 	if string(result.Value) != `"1.2.3"` {
 		t.Fatalf("result=%+v", result)
@@ -355,10 +372,10 @@ func TestWatchReportsChangesAndStopsOnCancel(t *testing.T) {
 	h.backend.known = []domain.Device{bleDevice("AA:BB:CC:DD:EE:01", "Sensor")}
 	h.ble.battery = []byte{50}
 	var out bytes.Buffer
-	a := &application{backend: h.backend, ble: h.ble, render: output.Renderer{Out: &out, Err: &out, Mode: output.JSON}, opts: options{timeout: time.Second, interval: 5 * time.Millisecond}}
+	c := &cli{service: newService(h.backend, h.ble, nil, nil), render: renderer{Out: &out, Err: &out, Mode: JSON}, opts: options{timeout: time.Second, interval: 5 * time.Millisecond}}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- a.watch(ctx, []string{"Sensor", "battery"}) }()
+	go func() { done <- c.watch(app.WithReporter(ctx, c.render), []string{"Sensor", "battery"}) }()
 	time.Sleep(50 * time.Millisecond)
 	cancel()
 	if err := <-done; err != nil {
@@ -411,10 +428,10 @@ func waitFor(t *testing.T, out *syncBuffer, want string) {
 // sees the device through the device list, until the test ends.
 func startWatch(t *testing.T, h *harness, out *syncBuffer) {
 	t.Helper()
-	a := &application{backend: h.backend, ble: h.ble, render: output.Renderer{Out: out, Err: out, Mode: output.JSON}, opts: options{timeout: time.Second, interval: 5 * time.Millisecond}, drivers: driver.NewAt(t.TempDir())}
+	c := &cli{service: newService(h.backend, h.ble, nil, driver.Port{Manager: driver.NewAt(t.TempDir())}), render: renderer{Out: out, Err: out, Mode: JSON}, opts: options{timeout: time.Second, interval: 5 * time.Millisecond}}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- a.watch(ctx, []string{"Sensor", "battery"}) }()
+	go func() { done <- c.watch(app.WithReporter(ctx, c.render), []string{"Sensor", "battery"}) }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-done; err != nil {
@@ -478,15 +495,15 @@ func TestWatchRetriesADeviceAScanMissed(t *testing.T) {
 
 func TestClassifyContextError(t *testing.T) {
 	interrupted, cancel := context.WithCancel(context.Background())
-	if got := classifyContextError(context.DeadlineExceeded, interrupted, time.Second); domain.AsError(got).Code != domain.CodeTimeout {
+	if got := app.ClassifyContextError(context.DeadlineExceeded, interrupted, time.Second); domain.AsError(got).Code != domain.CodeTimeout {
 		t.Fatalf("deadline: %v", got)
 	}
 	coded := domain.NewError(domain.CodeDisconnected, "gone")
-	if got := classifyContextError(coded, interrupted, time.Second); !errors.Is(got, coded) {
+	if got := app.ClassifyContextError(coded, interrupted, time.Second); !errors.Is(got, coded) {
 		t.Fatalf("a coded error was replaced: %v", got)
 	}
 	cancel()
-	if got := classifyContextError(errors.New("read failed"), interrupted, time.Second); domain.AsError(got).Code != domain.CodeCanceled || exitCode(got) != 130 {
+	if got := app.ClassifyContextError(errors.New("read failed"), interrupted, time.Second); domain.AsError(got).Code != domain.CodeCanceled || exitCode(got) != 130 {
 		t.Fatalf("interrupt: %v", got)
 	}
 }
@@ -504,7 +521,7 @@ func TestGetAllReadsEveryKnownDevice(t *testing.T) {
 	var entries []struct {
 		DeviceID string          `json:"device_id"`
 		Value    json.RawMessage `json:"value"`
-		Error    *domain.Error   `json:"error"`
+		Error    *jsonapi.Error  `json:"error"`
 	}
 	h.data(t, &entries)
 	if len(entries) != 2 {
@@ -567,12 +584,12 @@ func TestAdapterReportsAndChangesTheAdapter(t *testing.T) {
 	run := func(args ...string) int {
 		h.stdout.Reset()
 		h.stderr.Reset()
-		return run(args, &h.stdout, &h.stderr, "test", func(a *application) { a.backend, a.ble = backend, h.ble })
+		return Main(args, nil, &h.stdout, &h.stderr, "test", fakes(backend, h.ble, nil))
 	}
 	if code := run("--json", "adapter"); code != 0 {
 		t.Fatalf("code=%d stderr=%s", code, h.stderr.String())
 	}
-	var adapters []domain.Adapter
+	var adapters []jsonapi.Adapter
 	h.data(t, &adapters)
 	if len(adapters) != 1 || adapters[0].ID != "hci0" || *adapters[0].Powered {
 		t.Fatalf("adapters=%+v", adapters)
@@ -580,7 +597,7 @@ func TestAdapterReportsAndChangesTheAdapter(t *testing.T) {
 	if code := run("--json", "adapter", "power", "on"); code != 0 {
 		t.Fatalf("code=%d stderr=%s", code, h.stderr.String())
 	}
-	var state domain.Adapter
+	var state jsonapi.Adapter
 	h.data(t, &state)
 	if state.Powered == nil || !*state.Powered {
 		t.Fatalf("state=%+v", state)

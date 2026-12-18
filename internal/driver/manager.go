@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"github.com/vladcuciureanu/betty/internal/app"
 	"io"
 	"maps"
 	"os"
@@ -170,10 +171,7 @@ func (m *Manager) Property(ctx context.Context, devices []domain.Device, method,
 // Declined is Property's error when every driver asked answered
 // `unsupported` and none failed. Err keeps the first driver's reason, for
 // callers that have nowhere else to turn; others may try their own sources.
-type Declined struct{ Err error }
-
-func (d Declined) Error() string { return d.Err.Error() }
-func (d Declined) Unwrap() error { return d.Err }
+type Declined = app.DriversDeclined
 
 // relayWarnings passes each warning in enrichments to OnDriverWarning, in
 // device order so that output never depends on map order.

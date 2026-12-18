@@ -8,11 +8,10 @@ import (
 	"time"
 
 	"github.com/vladcuciureanu/betty/internal/domain"
-	"github.com/vladcuciureanu/betty/internal/hidbattery"
 )
 
 const (
-	// lookupScanLimit bounds the scan a command runs when the device it
+	// lookupScanLimit bounds the scan a use case runs when the device it
 	// needs is not among the devices the OS already knows. BlueZ alternates
 	// about 5s of LE scanning with Classic inquiry, so a shorter scan never
 	// finds a new Classic device on Linux.
@@ -20,7 +19,44 @@ const (
 	// scanReserve is left of the deadline after a scan, for the work that
 	// follows it.
 	scanReserve = time.Second
+	// unboundedScan is how long a scan runs when ctx has no deadline.
+	unboundedScan = 10 * time.Second
 )
+
+// List returns the devices the OS already knows, without scanning, with
+// what batteries and drivers add.
+func (s *Service) List(ctx context.Context) ([]domain.Device, error) {
+	devices, err := s.ports.Radio.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.enrich(ctx, devices, "list"), nil
+}
+
+// Scan discovers nearby devices, over the platform and BLE at once, until
+// ctx's deadline less a reserve.
+func (s *Service) Scan(ctx context.Context) ([]domain.Device, error) {
+	return s.discover(ctx, nil, 0)
+}
+
+// Inspect returns the device query names, with its Device Information when
+// it has a BLE endpoint.
+func (s *Service) Inspect(ctx context.Context, query string) (domain.Device, error) {
+	var out domain.Device
+	err := s.withDevice(ctx, query, func(_ []domain.Device, d domain.Device) error {
+		if address, ok := d.BLEAddress(); ok {
+			information, err := s.ports.GATT.DeviceInformation(ctx, address)
+			if err != nil {
+				ReporterFrom(ctx).Debugf("reading Device Information from %s failed: %v", d.ID, err)
+			} else {
+				d.Information = information
+			}
+		}
+		out = d
+		return nil
+	})
+	return out, err
+}
 
 // discoveryNeeded marks an operation that failed on known devices but might
 // succeed with devices found by an active scan.
@@ -36,13 +72,14 @@ func needsDiscovery(err error) error { return discoveryNeeded{err} }
 // devices the OS already knows, which is fast. It scans and retries once when
 // the query matches no known device, or when op returns needsDiscovery, for
 // example because it needs a BLE endpoint that only a scan reports.
-func (a *application) withDevice(ctx context.Context, query string, op func(devices []domain.Device, d domain.Device) error) error {
-	raw, err := a.backend.List(ctx)
+func (s *Service) withDevice(ctx context.Context, query string, op func(devices []domain.Device, d domain.Device) error) error {
+	report := ReporterFrom(ctx)
+	raw, err := s.ports.Radio.List(ctx)
 	var devices []domain.Device
 	if err != nil {
-		a.render.Debugf("listing known devices failed (%v); scanning instead", err)
+		report.Debugf("listing known devices failed (%v); scanning instead", err)
 	} else {
-		devices = a.enrich(ctx, raw, "list")
+		devices = s.enrich(ctx, raw, "list")
 		d, resolveErr := domain.Resolve(devices, query)
 		switch {
 		case resolveErr == nil:
@@ -51,14 +88,14 @@ func (a *application) withDevice(ctx context.Context, query string, op func(devi
 			if !errors.As(opErr, &retry) {
 				return opErr
 			}
-			a.render.Debugf("%s: %v; scanning for more endpoints", d.ID, retry.err)
+			report.Debugf("%s: %v; scanning for more endpoints", d.ID, retry.err)
 		case domain.AsError(resolveErr).Code != domain.CodeNotFound:
 			return resolveErr
 		default:
-			a.render.Debugf("%q is not a known device; scanning", query)
+			report.Debugf("%q is not a known device; scanning", query)
 		}
 	}
-	devices, err = a.discover(ctx, raw, lookupScanLimit)
+	devices, err = s.discover(ctx, raw, lookupScanLimit)
 	if err != nil {
 		return err
 	}
@@ -74,26 +111,17 @@ func (a *application) withDevice(ctx context.Context, query string, op func(devi
 	return err
 }
 
-// known returns the devices the OS already knows, without scanning.
-func (a *application) known(ctx context.Context) ([]domain.Device, error) {
-	devices, err := a.backend.List(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return a.enrich(ctx, devices, "list"), nil
-}
-
 // refresh returns devices and d, one of them, with the state and properties
 // the OS reports for d now, such as a battery level BlueZ has updated,
 // keeping the endpoints a scan found. A device the OS no longer lists, as
 // BlueZ forgets an unpaired device after it disconnects, keeps none of the
 // OS's earlier properties, so they are read from the device again.
-func (a *application) refresh(ctx context.Context, devices []domain.Device, d domain.Device) ([]domain.Device, domain.Device) {
-	raw, err := a.backend.List(ctx)
+func (s *Service) refresh(ctx context.Context, devices []domain.Device, d domain.Device) ([]domain.Device, domain.Device) {
+	raw, err := s.ports.Radio.List(ctx)
 	if err != nil {
 		return devices, d
 	}
-	current, ok := domain.FindDevice(a.applyHIDBatteries(ctx, domain.MergeDevices(raw)), d.ID)
+	current, ok := domain.FindDevice(s.attachBatteries(ctx, domain.MergeDevices(raw)), d.ID)
 	if ok {
 		d.Paired, d.Connected, d.Properties = current.Paired, current.Connected, current.Properties
 		// Keep capabilities that drivers added when the device was resolved.
@@ -114,28 +142,26 @@ func (a *application) refresh(ctx context.Context, devices []domain.Device, d do
 	return devices, d
 }
 
-// enrich deduplicates raw devices and adds HID batteries and driver data.
+// enrich deduplicates raw devices and adds batteries and driver data.
 // Merging must happen before enrichment, because merging keeps only the
 // first entry's properties.
-func (a *application) enrich(ctx context.Context, raw []domain.Device, purpose string) []domain.Device {
-	devices := a.applyHIDBatteries(ctx, domain.MergeDevices(raw))
-	if a.drivers != nil {
-		devices = a.drivers.InspectFor(ctx, devices, purpose)
+func (s *Service) enrich(ctx context.Context, raw []domain.Device, purpose string) []domain.Device {
+	devices := s.attachBatteries(ctx, domain.MergeDevices(raw))
+	if s.ports.Drivers != nil {
+		devices = s.ports.Drivers.Inspect(ctx, devices, purpose)
 	}
 	return devices
 }
 
-// discover scans with the OS backend and BLE at the same time, for at most
+// discover scans with the platform and BLE at the same time, for at most
 // limit (0 for no limit beyond ctx's deadline), and merges the results into
 // base, the raw devices already known. When one scan fails and the other
 // succeeds, the failure becomes a warning.
-func (a *application) discover(ctx context.Context, base []domain.Device, limit time.Duration) ([]domain.Device, error) {
-	if a.scans != nil {
-		select {
-		case a.scans <- struct{}{}:
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
+func (s *Service) discover(ctx context.Context, base []domain.Device, limit time.Duration) ([]domain.Device, error) {
+	select {
+	case s.scans <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
 	type result struct {
 		devices []domain.Device
@@ -150,8 +176,8 @@ func (a *application) discover(ctx context.Context, base []domain.Device, limit 
 	scanCtx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	osResult, bleResult := make(chan result, 1), make(chan result, 1)
-	go func() { d, err := a.backend.Scan(scanCtx); osResult <- result{d, err} }()
-	go func() { d, err := a.ble.Scan(scanCtx); bleResult <- result{d, err} }()
+	go func() { d, err := s.ports.Radio.Scan(scanCtx); osResult <- result{d, err} }()
+	go func() { d, err := s.ports.GATT.Scan(scanCtx); bleResult <- result{d, err} }()
 	// Some platform scans, such as a Windows inquiry, ignore scanCtx and
 	// overrun it. Wait for them only while the request itself lasts, and hold
 	// the scan slot until both have really finished, so the next scan never
@@ -163,9 +189,7 @@ func (a *application) discover(ctx context.Context, base []domain.Device, limit 
 		// on which scan finished first.
 		fromOS, fromBLE = <-osResult, <-bleResult
 		close(finished)
-		if a.scans != nil {
-			<-a.scans
-		}
+		<-s.scans
 	}()
 	select {
 	case <-finished:
@@ -175,13 +199,14 @@ func (a *application) discover(ctx context.Context, base []domain.Device, limit 
 	if fromOS.err != nil && fromBLE.err != nil {
 		return nil, fromOS.err
 	}
+	report := ReporterFrom(ctx)
 	if fromOS.err != nil {
-		a.render.Warn("system Bluetooth scan failed: %v", fromOS.err)
+		report.Warn("system Bluetooth scan failed: %v", fromOS.err)
 	}
 	if fromBLE.err != nil {
-		a.render.Warn("BLE scan failed: %v", fromBLE.err)
+		report.Warn("BLE scan failed: %v", fromBLE.err)
 	}
-	return a.enrich(ctx, domain.MergeDevices(base, fromOS.devices, fromBLE.devices), "scan"), nil
+	return s.enrich(ctx, domain.MergeDevices(base, fromOS.devices, fromBLE.devices), "scan"), nil
 }
 
 // scanBudget is how long a scan may run before ctx's deadline, leaving
@@ -189,7 +214,7 @@ func (a *application) discover(ctx context.Context, base []domain.Device, limit 
 func scanBudget(ctx context.Context) time.Duration {
 	deadline, ok := ctx.Deadline()
 	if !ok {
-		return defaultTimeout - scanReserve
+		return unboundedScan - scanReserve
 	}
 	remaining := time.Until(deadline)
 	if remaining > 2*scanReserve {
@@ -198,16 +223,16 @@ func scanBudget(ctx context.Context) time.Duration {
 	return remaining / 2
 }
 
-func (a *application) applyHIDBatteries(ctx context.Context, devices []domain.Device) []domain.Device {
-	if a.hid == nil {
+func (s *Service) attachBatteries(ctx context.Context, devices []domain.Device) []domain.Device {
+	if s.ports.Batteries == nil {
 		return devices
 	}
-	observations, err := a.hid.Batteries(ctx)
+	readings, err := s.ports.Batteries.Batteries(ctx)
 	if err != nil {
-		a.render.Debugf("reading HID batteries failed: %v", err)
+		ReporterFrom(ctx).Debugf("reading HID batteries failed: %v", err)
 		return devices
 	}
-	return domain.AttachBatteries(devices, hidbattery.Readings(observations))
+	return domain.AttachBatteries(devices, readings)
 }
 
 // errNoBLEEndpoint is the cause of requireBLE's error.
@@ -221,4 +246,11 @@ func requireBLE(d domain.Device) (string, error) {
 	err := domain.NewError(domain.CodeUnsupported, "%s has no discoverable BLE endpoint; GATT needs one", d.Name)
 	err.Cause = errNoBLEEndpoint
 	return "", needsDiscovery(err)
+}
+
+func nonNil[T any](items []T) []T {
+	if items == nil {
+		return []T{}
+	}
+	return items
 }

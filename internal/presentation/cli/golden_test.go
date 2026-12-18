@@ -1,4 +1,4 @@
-package app
+package cli
 
 import (
 	"bufio"
@@ -128,7 +128,7 @@ func TestOutputMatchesTheGoldenFiles(t *testing.T) {
 			}
 			h.stdout.Reset()
 			h.stderr.Reset()
-			code := run(args, &h.stdout, &h.stderr, "test", func(a *application) { a.backend, a.ble, a.hid = platform, h.ble, h.hid })
+			code := Main(args, nil, &h.stdout, &h.stderr, "test", fakes(platform, h.ble, h.hid))
 			fmt.Fprintf(&got, "$ bt %s\nexit %d\n--- stdout\n%s--- stderr\n%s\n", strings.Join(args, " "), code, h.stdout.String(), h.stderr.String())
 		}
 	}
@@ -164,9 +164,7 @@ func TestServeMatchesTheGoldenFile(t *testing.T) {
 	outR, outW := io.Pipe()
 	done := make(chan struct{})
 	go func() {
-		run([]string{"serve"}, outW, io.Discard, "test", func(a *application) {
-			a.backend, a.ble, a.hid, a.stdin = platform, h.ble, h.hid, inR
-		})
+		Main([]string{"serve"}, inR, outW, io.Discard, "test", fakes(platform, h.ble, h.hid))
 		outW.Close()
 		close(done)
 	}()

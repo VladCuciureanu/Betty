@@ -14,13 +14,12 @@ import (
 	"github.com/vladcuciureanu/betty/internal/domain"
 )
 
-type Service struct {
-	UUID string `json:"uuid"`
-}
-type Characteristic struct {
-	ServiceUUID string `json:"service_uuid"`
-	UUID        string `json:"uuid"`
-}
+// Service, Characteristic and Descriptor are the domain's GATT types.
+type (
+	Service        = domain.GATTService
+	Characteristic = domain.GATTCharacteristic
+	Descriptor     = domain.GATTDescriptor
+)
 
 type Client interface {
 	Scan(context.Context) ([]domain.Device, error)

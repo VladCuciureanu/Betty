@@ -1,7 +1,8 @@
-package app
+package cli
 
 import (
 	"context"
+	"github.com/vladcuciureanu/betty/internal/presentation/jsonapi"
 	"strings"
 	"testing"
 	"time"
@@ -70,7 +71,7 @@ func TestABackendThatBlocksEndsAtTheDeadlineAsATimeout(t *testing.T) {
 	h := newHarness()
 	started := time.Now()
 	var stdout, stderr strings.Builder
-	code := run([]string{"--json", "--timeout", "200ms", "pair", "Speaker"}, &stdout, &stderr, "test", func(a *application) { a.backend, a.ble = backend, h.ble })
+	code := Main([]string{"--json", "--timeout", "200ms", "pair", "Speaker"}, nil, &stdout, &stderr, "test", fakes(backend, h.ble, nil))
 	if elapsed := time.Since(started); elapsed > 3*time.Second {
 		t.Fatalf("pair took %s after a 200ms timeout", elapsed)
 	}
@@ -99,7 +100,7 @@ func TestARotatedBLEAddressIsNotMergedByName(t *testing.T) {
 	if code := h.run("--json", "scan"); code != 0 {
 		t.Fatalf("scan: exit %d, stderr %s", code, h.stderr.String())
 	}
-	var devices []domain.Device
+	var devices []jsonapi.Device
 	h.data(t, &devices)
 	if len(devices) != 2 {
 		t.Fatalf("devices=%+v", devices)

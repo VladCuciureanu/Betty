@@ -1,9 +1,10 @@
-package app
+package cli
 
 import (
 	"bufio"
 	"encoding/json"
 	"errors"
+	"github.com/vladcuciureanu/betty/internal/presentation/jsonapi"
 	"io"
 	"strings"
 	"testing"
@@ -26,7 +27,7 @@ type serveReply struct {
 	Type          string          `json:"type"`
 	ID            string          `json:"id"`
 	Data          json.RawMessage `json:"data"`
-	Error         *domain.Error   `json:"error"`
+	Error         *jsonapi.Error  `json:"error"`
 	Warnings      []string        `json:"warnings"`
 }
 
@@ -42,9 +43,7 @@ func startServeOn(t *testing.T, h *harness, platform backend.Backend) *serveSess
 	outR, outW := io.Pipe()
 	s := &serveSession{t: t, in: inW, lines: make(chan serveReply, 64), done: make(chan int, 1)}
 	go func() {
-		code := run([]string{"serve"}, outW, &h.stderr, "test", func(a *application) {
-			a.backend, a.ble, a.hid, a.stdin = platform, h.ble, h.hid, inR
-		})
+		code := Main([]string{"serve"}, inR, outW, &h.stderr, "test", fakes(platform, h.ble, h.hid))
 		outW.Close()
 		s.done <- code
 	}()
@@ -121,11 +120,11 @@ func TestServeErrorsDoNotEndTheSession(t *testing.T) {
 	h.backend.known = []domain.Device{bleDevice("AA:BB:CC:DD:EE:01", "Sensor")}
 	s := startServe(t, h)
 	s.send(`{"schema_version":1,"type":"request","id":"a","method":"inspect","params":{"device":"Nope"}}`)
-	if reply := s.next(); reply.ID != "a" || reply.Error == nil || reply.Error.Code != domain.CodeNotFound {
+	if reply := s.next(); reply.ID != "a" || reply.Error == nil || domain.ErrorCode(reply.Error.Code) != domain.CodeNotFound {
 		t.Fatalf("reply=%+v", reply)
 	}
 	s.send(`{"schema_version":1,"type":"request","id":"b","method":"teleport"}`)
-	if reply := s.next(); reply.ID != "b" || reply.Error == nil || reply.Error.Code != domain.CodeUsage {
+	if reply := s.next(); reply.ID != "b" || reply.Error == nil || domain.ErrorCode(reply.Error.Code) != domain.CodeUsage {
 		t.Fatalf("reply=%+v", reply)
 	}
 	s.send(`{"schema_version":1,"type":"request","id":"c","method":"list"}`)
@@ -156,7 +155,7 @@ func TestServeRunsRequestsConcurrentlyAndCancels(t *testing.T) {
 		reply := s.next()
 		replies[reply.ID] = reply
 	}
-	if replies["stop"].Error != nil || replies["slow"].Error == nil || replies["slow"].Error.Code != domain.CodeCanceled {
+	if replies["stop"].Error != nil || replies["slow"].Error == nil || domain.ErrorCode(replies["slow"].Error.Code) != domain.CodeCanceled {
 		t.Fatalf("replies=%+v", replies)
 	}
 	s.end()
@@ -166,7 +165,7 @@ func TestServeEndsOnAMalformedLine(t *testing.T) {
 	h := newHarness()
 	s := startServe(t, h)
 	s.send(`not json`)
-	if reply := s.next(); reply.ID != "" || reply.Error == nil || reply.Error.Code != domain.CodeUsage {
+	if reply := s.next(); reply.ID != "" || reply.Error == nil || domain.ErrorCode(reply.Error.Code) != domain.CodeUsage {
 		t.Fatalf("reply=%+v", reply)
 	}
 	select {
