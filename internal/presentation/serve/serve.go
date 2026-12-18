@@ -339,10 +339,10 @@ func (s *session) plan(method string, p params) (call, error) {
 		return nil
 	}
 	if p.WithoutResponse && method != "gatt.write" {
-		return call{}, domain.NewError(domain.CodeUsage, "--with-response and --without-response apply only to gatt write")
+		return call{}, domain.NewError(domain.CodeUsage, "without_response applies only to gatt.write")
 	}
 	if p.All && method != "get" {
-		return call{}, domain.NewError(domain.CodeUsage, "--all applies only to get")
+		return call{}, domain.NewError(domain.CodeUsage, "all applies only to get")
 	}
 	svc := s.service
 	characteristic := p.Characteristic

@@ -238,3 +238,13 @@ func TestServeTimeoutsSayHowToAllowLongerInItsOwnTerms(t *testing.T) {
 	}
 	s.end()
 }
+
+func TestServeNamesItsOwnParameters(t *testing.T) {
+	h := newHarness()
+	s := startServe(t, h)
+	s.send(`{"schema_version":1,"type":"request","id":"1","method":"list","params":{"all":true}}`)
+	if reply := s.next(); reply.Error == nil || strings.Contains(reply.Error.Message, "--") || !strings.Contains(reply.Error.Message, "all") {
+		t.Fatalf("reply=%+v", reply.Error)
+	}
+	s.end()
+}
