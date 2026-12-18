@@ -35,8 +35,8 @@ func goldenBackend() *adapterBackend {
 		Identification:   &domain.Identification{Vendor: "Acme", Family: "Headphones", Model: "One", Confidence: "model"},
 		PossibleMatches:  []string{"os:other"},
 		Properties: map[string]domain.Property{
-			"battery": {Value: json.RawMessage(`{"left":{"level":80},"right":{"level":70}}`), Unit: "%", Display: "L 80% R 70%", Estimated: true, Resolution: 10, Correlated: true},
-			"mode":    {Value: json.RawMessage(`"anc"`), Verified: true},
+			"battery": {Value: domain.BatteryValue(domain.Battery{Left: &domain.BatteryPart{Level: 80}, Right: &domain.BatteryPart{Level: 70}}), Unit: "%", Display: "L 80% R 70%", Estimated: true, Resolution: 10, Correlated: true},
+			"mode":    {Value: domain.TextValue("anc"), Verified: true},
 		},
 		Capabilities: map[string]domain.DeviceCapability{
 			"battery": {Status: domain.StatusAvailable, Kind: domain.KindBattery, Readable: true},

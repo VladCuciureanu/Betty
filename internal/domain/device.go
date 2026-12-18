@@ -1,7 +1,6 @@
 package domain
 
 import (
-	"encoding/json"
 	"time"
 )
 
@@ -56,7 +55,7 @@ type Identification struct {
 	Confidence string
 }
 type Property struct {
-	Value      json.RawMessage
+	Value      Value
 	Unit       string
 	Display    string
 	Estimated  bool

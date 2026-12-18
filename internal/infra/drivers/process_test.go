@@ -396,7 +396,7 @@ func TestADriverCanPushChanges(t *testing.T) {
 	t.Setenv(testDriverEnv, manifest.ID+"=pusher")
 	var levels []string
 	handled, err := m.Watch(context.Background(), []domain.Device{{ID: "device"}}, "device", "level", func(devices []domain.Device) error {
-		levels = append(levels, string(devices[0].Properties["level"].Value))
+		levels = append(levels, devices[0].Properties["level"].Value.String())
 		return nil
 	})
 	if err != nil || !handled || strings.Join(levels, ",") != "1,2" {

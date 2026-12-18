@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"time"
 
@@ -18,7 +17,7 @@ type PropertyValue struct {
 }
 
 func newPropertyValue(d domain.Device, name string, p domain.Property) (PropertyValue, error) {
-	if len(p.Value) == 0 || !json.Valid(p.Value) {
+	if p.Value.IsZero() {
 		return PropertyValue{}, domain.NewError(domain.CodeInternal, "%s returned no valid value for %s", d.Name, name)
 	}
 	return PropertyValue{DeviceID: d.ID, DeviceName: d.Name, Name: name, Property: p}, nil
@@ -86,7 +85,7 @@ func (s *Service) readProperty(ctx context.Context, devices []domain.Device, d d
 	}
 	var declined DriversDeclined
 	if s.ports.Drivers != nil {
-		updated, _, err := s.ports.Drivers.Property(ctx, devices, "get", d.ID, name, nil)
+		updated, _, err := s.ports.Drivers.GetProperty(ctx, devices, d.ID, name)
 		switch {
 		case errors.As(err, &declined):
 			// Every driver asked said it doesn't read this, so Betty's own
@@ -127,14 +126,15 @@ func (s *Service) readGATTBattery(ctx context.Context, d domain.Device) (Propert
 	if err != nil {
 		return PropertyValue{}, err
 	}
-	value, err := s.ports.GATT.Read(ctx, address, "2a19")
+	value, err := s.ports.GATT.Read(ctx, address, domain.BatteryLevelCharacteristic)
 	if err != nil {
 		return PropertyValue{}, err
 	}
-	if len(value) != 1 || value[0] > 100 {
+	battery, ok := domain.ParseBatteryLevel(value)
+	if !ok {
 		return PropertyValue{}, domain.NewError(domain.CodeUnsupported, "%s returned an invalid Battery Level", d.Name)
 	}
-	return newPropertyValue(d, "battery", domain.SingleBattery(int(value[0])).Property())
+	return newPropertyValue(d, "battery", battery.Property())
 }
 
 func (s *Service) readDeviceInformation(ctx context.Context, d domain.Device, name string) (PropertyValue, error) {
@@ -142,7 +142,7 @@ func (s *Service) readDeviceInformation(ctx context.Context, d domain.Device, na
 	if err != nil {
 		return PropertyValue{}, err
 	}
-	information, err := s.ports.GATT.DeviceInformation(ctx, address)
+	information, err := s.readDeviceInformationService(ctx, address)
 	if err != nil {
 		return PropertyValue{}, err
 	}
@@ -150,15 +150,24 @@ func (s *Service) readDeviceInformation(ctx context.Context, d domain.Device, na
 	if !ok {
 		return PropertyValue{}, domain.NewError(domain.CodeUnsupported, "%s does not report %s", d.Name, name)
 	}
-	raw, _ := json.Marshal(value)
-	return newPropertyValue(d, name, domain.Property{Value: raw, Display: value})
+	return newPropertyValue(d, name, domain.Property{Value: domain.TextValue(value), Display: value})
+}
+
+// readDeviceInformationService reads and decodes the Device Information
+// Service at address.
+func (s *Service) readDeviceInformationService(ctx context.Context, address string) (map[string]string, error) {
+	characteristics, err := s.ports.GATT.ReadService(ctx, address, domain.DeviceInformationService)
+	if err != nil {
+		return nil, err
+	}
+	return domain.DecodeDeviceInformation(characteristics), nil
 }
 
 func (s *Service) hasDrivers() bool {
-	if s.ports.Drivers == nil {
+	if s.ports.Drivers == nil || s.ports.Registry == nil {
 		return false
 	}
-	items, err := s.ports.Drivers.List()
+	items, err := s.ports.Registry.List()
 	return err == nil && len(items) > 0
 }
 
@@ -188,7 +197,7 @@ func (s *Service) SetProperty(ctx context.Context, query, name, input string) (P
 		if s.ports.Drivers == nil {
 			return domain.NewError(domain.CodeDriverRequired, "no installed driver can set %q", name)
 		}
-		devices, handled, err := s.ports.Drivers.Property(ctx, devices, "set", d.ID, name, value)
+		devices, handled, err := s.ports.Drivers.SetProperty(ctx, devices, d.ID, name, value)
 		if err != nil {
 			return err
 		}

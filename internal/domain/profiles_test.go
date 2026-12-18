@@ -1,8 +1,8 @@
-package ble
+package domain
 
 import "testing"
 
-func TestDeviceInformationValue(t *testing.T) {
+func TestDeviceInformationIsDecoded(t *testing.T) {
 	cases := []struct {
 		uuid  string
 		raw   []byte

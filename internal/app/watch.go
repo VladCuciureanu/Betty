@@ -37,7 +37,9 @@ func (s *Service) WatchProperty(ctx context.Context, query, name string, options
 	var device domain.Device
 	// reachedBLE records that the device had a BLE endpoint during this watch.
 	resolved, reachedBLE := false, false
-	previous, event := "", "snapshot"
+	// A value always differs from the zero Value.
+	var previous domain.Value
+	event := "snapshot"
 	for {
 		readCtx, cancel := context.WithTimeout(ctx, options.ReadTimeout)
 		var result PropertyValue
@@ -61,7 +63,8 @@ func (s *Service) WatchProperty(ctx context.Context, query, name string, options
 		cancel()
 		if retry := (discoveryNeeded{}); resolved && errors.As(err, &retry) {
 			// The device needs an endpoint only a scan reports, such as after
-			// BlueZ forgot it, so resolve it again, which may scan.
+			// the OS stopped listing it (see Radio), so resolve it again,
+			// which may scan.
 			report.Debugf("%s: %v; resolving it again", device.ID, retry.err)
 			resolved = false
 			continue
@@ -80,11 +83,11 @@ func (s *Service) WatchProperty(ctx context.Context, query, name string, options
 		case err != nil:
 			report.Warn("reading %s failed, retrying: %v", name, err)
 			resolved = false
-		case string(result.Value) != previous:
+		case !result.Value.Equal(previous):
 			if err := emit(PropertyEvent{Event: event, PropertyValue: result}); err != nil {
 				return err
 			}
-			previous, event = string(result.Value), "changed"
+			previous, event = result.Value, "changed"
 		}
 		select {
 		case <-ctx.Done():
@@ -115,7 +118,9 @@ func (s *Service) watchThroughDriver(ctx context.Context, query, name string, op
 	if device.RequireConnection(name, "watching") != nil {
 		return false, nil
 	}
-	previous, event := "", "snapshot"
+	// A value always differs from the zero Value.
+	var previous domain.Value
+	event := "snapshot"
 	handled, err = s.ports.Drivers.Watch(ctx, devices, device.ID, name, func(updated []domain.Device) error {
 		d, ok := domain.FindDevice(updated, device.ID)
 		if !ok {
@@ -126,11 +131,11 @@ func (s *Service) watchThroughDriver(ctx context.Context, query, name string, op
 			return nil
 		}
 		result, err := newPropertyValue(d, name, property)
-		if err != nil || string(result.Value) == previous {
+		if err != nil || result.Value.Equal(previous) {
 			return err
 		}
 		current := event
-		previous, event = string(result.Value), "changed"
+		previous, event = result.Value, "changed"
 		return emit(PropertyEvent{Event: current, PropertyValue: result})
 	})
 	if ctx.Err() != nil {

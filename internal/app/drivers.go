@@ -6,11 +6,11 @@ import (
 	"github.com/vladcuciureanu/betty/internal/domain"
 )
 
-func (s *Service) drivers() (Drivers, error) {
-	if s.ports.Drivers == nil {
+func (s *Service) drivers() (DriverRegistry, error) {
+	if s.ports.Registry == nil {
 		return nil, domain.NewError(domain.CodeUnsupported, "optional drivers are unavailable")
 	}
-	return s.ports.Drivers, nil
+	return s.ports.Registry, nil
 }
 
 // ListDrivers lists the installed drivers.

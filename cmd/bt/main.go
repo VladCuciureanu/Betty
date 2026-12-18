@@ -58,6 +58,7 @@ func connect(setup cli.Setup) (*app.Service, func(), error) {
 		GATT:      client,
 		Batteries: battery.Source{Provider: battery.New()},
 		Drivers:   drivers.Port{Manager: manager},
+		Registry:  drivers.Port{Manager: manager},
 	}
 	if adapters, ok := radio.(app.AdapterControl); ok {
 		ports.Adapters = adapters

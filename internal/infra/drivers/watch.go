@@ -91,7 +91,7 @@ func (m *Manager) watchOne(ctx context.Context, item protocol.Manifest, devices 
 				return handled, driverFailure(item, "sent an event for request %q instead of %q", message.ID, request.ID)
 			}
 			m.relayWarnings(ctx, item.ID, message.Enrichments)
-			devices = applyEnrichments(devices, message.Enrichments)
+			devices = domain.ApplyEnrichments(devices, domainEnrichments(message.Enrichments))
 			handled = true
 			if err := onChange(devices); err != nil {
 				return true, err

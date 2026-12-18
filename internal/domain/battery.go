@@ -1,7 +1,6 @@
 package domain
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 )
@@ -71,29 +70,9 @@ func (b Battery) Display() string {
 	return strings.Join(parts, " · ")
 }
 
-// Property is the battery as a device property. Property values are JSON,
-// in the shape the driver protocol's BatteryValue defines.
+// Property is the battery as a device property.
 func (b Battery) Property() Property {
-	type part struct {
-		Level    int    `json:"level"`
-		Charging bool   `json:"charging,omitempty"`
-		Status   string `json:"status,omitempty"`
-	}
-	convert := func(p *BatteryPart) *part {
-		if p == nil {
-			return nil
-		}
-		return &part{Level: p.Level, Charging: p.Charging, Status: p.Status}
-	}
-	raw, _ := json.Marshal(struct {
-		Level    *int   `json:"level,omitempty"`
-		Charging bool   `json:"charging,omitempty"`
-		Status   string `json:"status,omitempty"`
-		Left     *part  `json:"left,omitempty"`
-		Right    *part  `json:"right,omitempty"`
-		Case     *part  `json:"case,omitempty"`
-	}{b.Level, b.Charging, b.Status, convert(b.Left), convert(b.Right), convert(b.Case)})
-	return Property{Value: raw, Unit: "%", Display: b.Display()}
+	return Property{Value: BatteryValue(b), Unit: "%", Display: b.Display()}
 }
 
 // BatteryCapability is the capability of a device whose battery is read.

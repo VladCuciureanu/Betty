@@ -47,7 +47,7 @@ func TestDeviceFromObjectReadsBlueZBattery(t *testing.T) {
 	if !ok || d.Name != "Keyboard" || !d.Paired {
 		t.Fatalf("device=%+v", d)
 	}
-	if battery := d.Properties["battery"]; string(battery.Value) != `{"level":64}` || battery.Display != "64%" {
+	if battery := d.Properties["battery"]; !battery.Value.Equal(domain.BatteryValue(domain.SingleBattery(64))) || battery.Display != "64%" {
 		t.Fatalf("battery=%+v", battery)
 	}
 	if d.Capabilities["battery"].Status != domain.StatusAvailable {

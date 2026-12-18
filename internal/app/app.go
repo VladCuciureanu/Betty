@@ -5,12 +5,19 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 
 	"github.com/vladcuciureanu/betty/internal/domain"
 )
 
-// Radio is the platform's own Bluetooth stack.
+// Radio is the platform's own Bluetooth stack. The use cases rely on how
+// stacks behave, not on which one it is:
+//   - List may stop returning a device that is still in range, as BlueZ
+//     forgets an unpaired device once it disconnects. A device missing from
+//     List is looked for with a scan, and its properties are read again.
+//   - A scan may need several seconds to find a Classic device, as BlueZ
+//     alternates about 5 seconds of LE scanning with Classic inquiry.
+//   - A scan may overrun ctx, as a Windows inquiry does; the next scan
+//     waits for it to really end.
 type Radio interface {
 	Capabilities() domain.Capabilities
 	// Scan discovers nearby devices until ctx ends.
@@ -46,8 +53,10 @@ type GATT interface {
 	Descriptors(ctx context.Context, address, characteristic string) ([]domain.GATTDescriptor, error)
 	ReadDescriptor(ctx context.Context, address, characteristic, descriptor string) ([]byte, error)
 	WriteDescriptor(ctx context.Context, address, characteristic, descriptor string, value []byte) error
-	// DeviceInformation reads the standard Device Information Service.
-	DeviceInformation(ctx context.Context, address string) (map[string]string, error)
+	// ReadService reads every readable characteristic of service in one
+	// connection, keyed by 16-bit UUID for standard characteristics and by
+	// lowercase full UUID for others.
+	ReadService(ctx context.Context, address, service string) (map[string][]byte, error)
 }
 
 // BatterySource reads the batteries the OS reports by Bluetooth address,
@@ -56,22 +65,39 @@ type BatterySource interface {
 	Batteries(context.Context) ([]domain.BatteryReading, error)
 }
 
-// Drivers runs Betty's optional device drivers and manages their
-// installation.
+// InspectPurpose says which devices an inspection covers.
+type InspectPurpose string
+
+const (
+	// InspectList covers only the devices the OS already knows.
+	InspectList InspectPurpose = "list"
+	// InspectScan also covers devices an active scan found.
+	InspectScan InspectPurpose = "scan"
+)
+
+// Drivers runs Betty's optional device drivers. Each call gets the devices
+// known so far, so a driver can find the one it is asked about and its
+// possible matches, and returns them as the drivers updated them, with
+// domain.ApplyEnrichments.
 type Drivers interface {
-	// Inspect returns devices with what drivers add to them. Purpose is
-	// "list" or "scan".
-	Inspect(ctx context.Context, devices []domain.Device, purpose string) []domain.Device
-	// Property asks the drivers to get or set property on the device with
-	// deviceID, and returns devices as the drivers updated them. handled
-	// is false when no driver took the request. When every driver asked
-	// declined, the error is a DriversDeclined.
-	Property(ctx context.Context, devices []domain.Device, method, deviceID, property string, value json.RawMessage) (updated []domain.Device, handled bool, err error)
+	// Inspect returns devices with what drivers add to them. A driver
+	// that fails is reported to the context's Reporter and skipped.
+	Inspect(ctx context.Context, devices []domain.Device, purpose InspectPurpose) []domain.Device
+	// GetProperty asks the drivers to read property on the device with
+	// deviceID. handled is false when no driver took the request. When
+	// every driver asked declined, the error is a DriversDeclined.
+	GetProperty(ctx context.Context, devices []domain.Device, deviceID, property string) (updated []domain.Device, handled bool, err error)
+	// SetProperty asks the drivers to write value to property, as
+	// GetProperty reads it. The updated device holds the value afterwards.
+	SetProperty(ctx context.Context, devices []domain.Device, deviceID, property string, value domain.Value) (updated []domain.Device, handled bool, err error)
 	// Watch offers a watch of property to the drivers, calling onChange
 	// with the devices whenever a driver reports a change. handled is false
 	// when no driver takes it.
 	Watch(ctx context.Context, devices []domain.Device, deviceID, property string, onChange func([]domain.Device) error) (handled bool, err error)
+}
 
+// DriverRegistry installs and manages drivers.
+type DriverRegistry interface {
 	List() ([]domain.Driver, error)
 	Install(ctx context.Context, source string) (domain.Driver, error)
 	Upgrade(ctx context.Context, source string) (domain.Driver, error)
@@ -82,7 +108,7 @@ type Drivers interface {
 	Check(ctx context.Context, executable string) ([]domain.DriverCheck, error)
 }
 
-// DriversDeclined is Drivers.Property's error when every driver asked
+// DriversDeclined is the Drivers property calls' error when every driver asked
 // answered that it doesn't handle the property and none failed. Err keeps
 // the first driver's reason.
 type DriversDeclined struct{ Err error }
@@ -98,6 +124,7 @@ type Ports struct {
 	GATT      GATT
 	Batteries BatterySource
 	Drivers   Drivers
+	Registry  DriverRegistry
 }
 
 // Service runs Betty's use cases. One Service may serve concurrent

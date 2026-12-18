@@ -127,7 +127,7 @@ func FromDevices(devices []domain.Device) []Device {
 }
 
 func FromProperty(p domain.Property) Property {
-	return Property{Value: p.Value, Unit: p.Unit, Display: p.Display, Estimated: p.Estimated, Resolution: p.Resolution, Verified: p.Verified, Correlated: p.Correlated}
+	return Property{Value: EncodeValue(p.Value), Unit: p.Unit, Display: p.Display, Estimated: p.Estimated, Resolution: p.Resolution, Verified: p.Verified, Correlated: p.Correlated}
 }
 
 type Capabilities struct {
@@ -214,7 +214,7 @@ type PropertyResult struct {
 }
 
 func FromPropertyValue(v app.PropertyValue) PropertyResult {
-	return PropertyResult{DeviceID: v.DeviceID, Property: v.Name, Value: v.Value, Unit: v.Unit, Estimated: v.Estimated, Resolution: v.Resolution, Correlated: v.Correlated}
+	return PropertyResult{DeviceID: v.DeviceID, Property: v.Name, Value: EncodeValue(v.Value), Unit: v.Unit, Estimated: v.Estimated, Resolution: v.Resolution, Correlated: v.Correlated}
 }
 
 // FromSetProperty is the result of set, which says whether the value was
@@ -251,7 +251,7 @@ func FromPropertyOutcomes(outcomes []app.PropertyOutcome) []PropertyEntry {
 		if o.Err != nil {
 			entry.Error = FromError(o.Err)
 		} else {
-			entry.Value, entry.Unit, entry.Estimated, entry.Resolution = o.Property.Value, o.Property.Unit, o.Property.Estimated, o.Property.Resolution
+			entry.Value, entry.Unit, entry.Estimated, entry.Resolution = EncodeValue(o.Property.Value), o.Property.Unit, o.Property.Estimated, o.Property.Resolution
 		}
 		out[i] = entry
 	}
@@ -435,4 +435,40 @@ func mapSlice[T, U any](items []T, convert func(T) U) []U {
 		out[i] = convert(item)
 	}
 	return out
+}
+
+// Battery is the battery property's value. A device with one battery sets
+// level; one with independently reported parts sets left, right and case.
+type Battery struct {
+	Level    *int         `json:"level,omitempty"`
+	Charging bool         `json:"charging,omitempty"`
+	Status   string       `json:"status,omitempty"`
+	Left     *BatteryPart `json:"left,omitempty"`
+	Right    *BatteryPart `json:"right,omitempty"`
+	Case     *BatteryPart `json:"case,omitempty"`
+}
+
+type BatteryPart struct {
+	Level    int    `json:"level"`
+	Charging bool   `json:"charging,omitempty"`
+	Status   string `json:"status,omitempty"`
+}
+
+// EncodeValue spells a property value as JSON. The zero Value is null.
+func EncodeValue(v domain.Value) json.RawMessage {
+	var out any = v.Any()
+	if battery, ok := v.Battery(); ok {
+		part := func(p *domain.BatteryPart) *BatteryPart {
+			if p == nil {
+				return nil
+			}
+			return &BatteryPart{Level: p.Level, Charging: p.Charging, Status: p.Status}
+		}
+		out = Battery{Level: battery.Level, Charging: battery.Charging, Status: battery.Status, Left: part(battery.Left), Right: part(battery.Right), Case: part(battery.Case)}
+	}
+	raw, err := json.Marshal(out)
+	if err != nil {
+		return json.RawMessage("null")
+	}
+	return raw
 }

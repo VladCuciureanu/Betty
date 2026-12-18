@@ -3,7 +3,6 @@ package ble
 import (
 	"context"
 	"encoding/hex"
-	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -371,13 +370,20 @@ func (b *TinyGo) notifyDisconnect(key string) {
 	}
 }
 
-func (b *TinyGo) DeviceInformation(ctx context.Context, address string) (map[string]string, error) {
+// ReadService reads every readable characteristic of service in one
+// connection, keyed by 16-bit UUID for standard characteristics and by
+// lowercase full UUID for others. Characteristics that fail to read are
+// left out.
+func (b *TinyGo) ReadService(ctx context.Context, address, service string) (map[string][]byte, error) {
+	serviceUUID, err := bluetooth.ParseUUID(service)
+	if err != nil {
+		return nil, domain.NewError(domain.CodeUsage, "invalid service UUID %q", service)
+	}
 	d, err := b.connect(ctx, address)
 	if err != nil {
 		return nil, err
 	}
 	defer d.Disconnect()
-	serviceUUID, _ := bluetooth.ParseUUID("180a")
 	services, err := d.DiscoverServices([]bluetooth.UUID{serviceUUID})
 	if err != nil || len(services) == 0 {
 		return nil, translate("service discovery", err, domain.CodeInternal)
@@ -386,66 +392,19 @@ func (b *TinyGo) DeviceInformation(ctx context.Context, address string) (map[str
 	if err != nil {
 		return nil, translate("characteristic discovery", err, domain.CodeInternal)
 	}
-	out := map[string]string{}
+	out := map[string][]byte{}
 	for _, c := range chars {
-		short := strings.ToLower(shortUUID(c.UUID().String()))
-		if _, known := deviceInformationFields[short]; !known {
-			continue
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
 		}
 		buf := make([]byte, 512)
 		n, readErr := c.Read(buf)
 		if readErr != nil {
 			continue
 		}
-		if name, value, ok := deviceInformationValue(short, buf[:n]); ok {
-			out[name] = value
-		}
+		out[strings.ToLower(shortUUID(c.UUID().String()))] = buf[:n]
 	}
 	return out, nil
-}
-
-// deviceInformationFields names the Device Information Service
-// characteristics Betty reads, by 16-bit UUID.
-var deviceInformationFields = map[string]string{
-	"2a29": "manufacturer",
-	"2a24": "model",
-	"2a25": "serial_number",
-	"2a27": "hardware_revision",
-	"2a26": "firmware_version",
-	"2a28": "software_revision",
-	"2a23": "system_id",
-	"2a50": "pnp_id",
-	"2a2a": "regulatory_certification",
-}
-
-// deviceInformationValue decodes one Device Information characteristic.
-// Text fields are UTF-8; System ID and regulatory data are reported as hex;
-// PnP ID as "source:vendor:product:version", where source is "bluetooth" or
-// "usb" and the rest are four hex digits each.
-func deviceInformationValue(short string, raw []byte) (name, value string, ok bool) {
-	name, ok = deviceInformationFields[short]
-	if !ok {
-		return "", "", false
-	}
-	switch short {
-	case "2a23", "2a2a":
-		if len(raw) == 0 {
-			return "", "", false
-		}
-		return name, hex.EncodeToString(raw), true
-	case "2a50":
-		if len(raw) != 7 {
-			return "", "", false
-		}
-		source := map[byte]string{1: "bluetooth", 2: "usb"}[raw[0]]
-		if source == "" {
-			return "", "", false
-		}
-		le := func(i int) uint16 { return uint16(raw[i]) | uint16(raw[i+1])<<8 }
-		return name, fmt.Sprintf("%s:%04x:%04x:%04x", source, le(1), le(3), le(5)), true
-	}
-	text := strings.TrimRight(string(raw), "\x00")
-	return name, text, text != ""
 }
 
 func shortUUID(value string) string {

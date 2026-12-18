@@ -12,8 +12,8 @@ func TestApplyCorrelatesAddressWithoutUsingName(t *testing.T) {
 		{ID: "same-name", Name: "Vlad’s Magic Trackpad", Endpoints: []domain.Endpoint{{Address: "11:22:33:44:55:66"}}},
 	}
 	apply(devices, []Observation{{Address: "00:81:2A:F1:46:01", Percentage: 90}})
-	if got := string(devices[0].Properties["battery"].Value); got != `{"level":90}` {
-		t.Fatalf("battery=%s", got)
+	if got := devices[0].Properties["battery"].Value; !got.Equal(domain.BatteryValue(domain.SingleBattery(90))) {
+		t.Fatalf("battery=%v", got)
 	}
 	if _, guessed := devices[1].Properties["battery"]; guessed {
 		t.Fatal("battery was correlated by display name")
@@ -25,8 +25,8 @@ func TestApplyReportsIndependentParts(t *testing.T) {
 	devices := []domain.Device{{Endpoints: []domain.Endpoint{{Address: "00:11:22:33:44:55"}}}}
 	apply(devices, []Observation{{Address: "00-11-22-33-44-55", Left: &left, Right: &right}})
 	battery := devices[0].Properties["battery"]
-	if got := string(battery.Value); got != `{"left":{"level":80},"right":{"level":75}}` {
-		t.Fatalf("battery=%s", got)
+	if got := battery.Value; !got.Equal(domain.BatteryValue(domain.Battery{Left: &domain.BatteryPart{Level: 80}, Right: &domain.BatteryPart{Level: 75}})) {
+		t.Fatalf("battery=%v", got)
 	}
 	if battery.Display != "left 80% · right 75%" {
 		t.Fatalf("display=%q", battery.Display)
@@ -43,11 +43,11 @@ func TestApplyRejectsAnOutOfRangePart(t *testing.T) {
 }
 
 func TestApplyPreservesExistingBatteryAndRejectsAmbiguity(t *testing.T) {
-	devices := []domain.Device{{Endpoints: []domain.Endpoint{{Address: "00:11:22:33:44:55"}}, Properties: map[string]domain.Property{"battery": {Value: []byte("75")}}}, {Endpoints: []domain.Endpoint{{Address: "AA:BB:CC:DD:EE:FF"}}}}
+	devices := []domain.Device{{Endpoints: []domain.Endpoint{{Address: "00:11:22:33:44:55"}}, Properties: map[string]domain.Property{"battery": domain.SingleBattery(75).Property()}}, {Endpoints: []domain.Endpoint{{Address: "AA:BB:CC:DD:EE:FF"}}}}
 	observations := []Observation{{Address: "00:11:22:33:44:55", Percentage: 90}, {Address: "AA:BB:CC:DD:EE:FF", Percentage: 10}, {Address: "aa-bb-cc-dd-ee-ff", Percentage: 20}}
 	apply(devices, observations)
-	if got := string(devices[0].Properties["battery"].Value); got != "75" {
-		t.Fatalf("existing battery overwritten with %s", got)
+	if got := devices[0].Properties["battery"].Value; !got.Equal(domain.BatteryValue(domain.SingleBattery(75))) {
+		t.Fatalf("existing battery overwritten with %v", got)
 	}
 	if _, exists := devices[1].Properties["battery"]; exists {
 		t.Fatal("ambiguous observation was applied")

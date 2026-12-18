@@ -107,7 +107,7 @@ func (m *Manager) InspectFor(ctx context.Context, devices []domain.Device, purpo
 			continue
 		}
 		m.relayWarnings(ctx, item.ID, response.Enrichments)
-		devices = applyEnrichments(devices, response.Enrichments)
+		devices = domain.ApplyEnrichments(devices, domainEnrichments(response.Enrichments))
 	}
 	return devices
 }
@@ -157,7 +157,7 @@ func (m *Manager) Property(ctx context.Context, devices []domain.Device, method,
 			handled = true
 		}
 		m.relayWarnings(ctx, item.ID, response.Enrichments)
-		devices = applyEnrichments(devices, response.Enrichments)
+		devices = domain.ApplyEnrichments(devices, domainEnrichments(response.Enrichments))
 	}
 	if !handled && operationErr != nil {
 		return devices, false, operationErr
@@ -186,47 +186,6 @@ func (m *Manager) relayWarnings(ctx context.Context, driverID string, enrichment
 	}
 }
 
-func applyEnrichments(devices []domain.Device, enrichments map[string]protocol.Enrichment) []domain.Device {
-	for i := range devices {
-		enrichment, ok := enrichments[devices[i].ID]
-		if !ok {
-			continue
-		}
-		if enrichment.Identification != nil {
-			devices[i].Identification = &domain.Identification{Vendor: enrichment.Identification.Vendor, Family: enrichment.Identification.Family, Model: enrichment.Identification.Model, Confidence: enrichment.Identification.Confidence}
-			if len(devices[i].Endpoints) > 0 && devices[i].Name == devices[i].Endpoints[0].Address && enrichment.Identification.Model != "" {
-				devices[i].Name = enrichment.Identification.Model
-			}
-		}
-		if enrichment.PossibleMatches != nil {
-			devices[i].PossibleMatches = enrichment.PossibleMatches
-		}
-		if len(enrichment.Properties) > 0 {
-			if devices[i].Properties == nil {
-				devices[i].Properties = map[string]domain.Property{}
-			}
-			for name, property := range domainProperties(enrichment.Properties) {
-				devices[i].Properties[name] = property
-			}
-		}
-		if len(enrichment.Capabilities) > 0 {
-			if devices[i].Capabilities == nil {
-				devices[i].Capabilities = map[string]domain.DeviceCapability{}
-			}
-			for name, capability := range domainCapabilities(enrichment.Capabilities) {
-				devices[i].Capabilities[name] = capability
-			}
-		}
-	}
-	return devices
-}
-func domainCapabilities(capabilities map[string]protocol.Capability) map[string]domain.DeviceCapability {
-	out := map[string]domain.DeviceCapability{}
-	for name, capability := range capabilities {
-		out[name] = domain.DeviceCapability{Status: domain.CapabilityStatus(capability.Status), Kind: domain.ValueKind(capability.Kind), Readable: capability.Readable, Writable: capability.Writable, Values: capability.Values, Minimum: capability.Minimum, Maximum: capability.Maximum, Step: capability.Step, Reason: capability.Reason, RequiresConnection: capability.RequiresConnection}
-	}
-	return out
-}
 func wireDevices(devices []domain.Device) []protocol.Device {
 	out := make([]protocol.Device, 0, len(devices))
 	for _, d := range devices {
@@ -244,29 +203,6 @@ func wireDevices(devices []domain.Device) []protocol.Device {
 	}
 	return out
 }
-func domainProperties(properties map[string]protocol.Property) map[string]domain.Property {
-	out := map[string]domain.Property{}
-	for name, p := range properties {
-		value := p.Value
-		if name == "battery" {
-			value = batteryObject(value)
-		}
-		out[name] = domain.Property{Value: value, Unit: p.Unit, Display: p.Display, Estimated: p.Estimated, Resolution: p.Resolution, Verified: p.Verified, Correlated: p.Correlated}
-	}
-	return out
-}
-
-// batteryObject turns a driver's bare battery percentage into the object
-// form every client receives, so clients never see two shapes.
-func batteryObject(value json.RawMessage) json.RawMessage {
-	var level int
-	if json.Unmarshal(value, &level) != nil {
-		return value
-	}
-	raw, _ := json.Marshal(protocol.SingleBattery(protocol.BatteryComponent{Level: level}))
-	return raw
-}
-
 func (m *Manager) Install(ctx context.Context, source string) (protocol.Manifest, error) {
 	manifest, err := readManifest(ctx, source)
 	if err != nil {
