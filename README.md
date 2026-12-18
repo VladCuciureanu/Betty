@@ -305,6 +305,7 @@ BETTY_HARDWARE_CLASSIC=keyboard \
 go test -tags=hardware ./hardware
 ```
 
+[ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the code is layered.
 The roadmap is in [FUTURE_WORK.md](FUTURE_WORK.md), and the latest code and
 documentation review in [REVIEW.md](REVIEW.md).
 

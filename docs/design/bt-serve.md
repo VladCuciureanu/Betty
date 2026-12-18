@@ -150,21 +150,21 @@ the same messages. That would extend this design, not replace it.
 
 ## Implementation
 
-- `internal/app/serve.go` holds the session loop, a request table keyed by
-  ID, one goroutine per request with its own context, cancelled by `cancel`
-  or EOF, and per-device queues keyed by the device query.
-- Each request runs the CLI command it mirrors on a copy of the application
-  whose renderer captures the result and warnings, so the CLI and the session
-  share one implementation per method. Driver warnings reach the right
-  request through its context.
+- `internal/presentation/serve` holds the session loop, a request table
+  keyed by ID, one goroutine per request with its own context, cancelled by
+  `cancel` or EOF, and per-device queues keyed by the device query.
+- Each request calls the application use case its method names, the same one
+  the CLI command calls, and prints the result in the JSON API's shape. A
+  reporter in the request's context captures its warnings, so driver
+  warnings reach the right response.
 - A reused driver process serves one request at a time; a concurrent request
   starts another, which stops when it is no longer needed.
 - Scans take a session-wide slot, held until the platform scan really
   finishes, since a Windows inquiry overruns its deadline.
 - Output goes through one writer with a mutex, so concurrent responses never
   interleave within a line.
-- `serve_test.go` drives sessions over pipes against the fake backend and BLE
-  client the app tests use.
+- `internal/presentation/cli/serve_test.go` drives sessions over pipes
+  against fakes of the application's ports.
 
 ## Decisions
 
