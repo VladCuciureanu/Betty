@@ -17,6 +17,7 @@ import (
 
 	"github.com/vladcuciureanu/betty/internal/domain"
 	"github.com/vladcuciureanu/betty/internal/infra/drivers"
+	"github.com/vladcuciureanu/betty/internal/infra/ioreturn"
 )
 
 type darwinHost struct{}
@@ -117,24 +118,5 @@ func parseChannel(value string) (int64, error) {
 }
 
 func nativeError(operation string, code int) error {
-	value := uint32(code)
-	return domain.NewError(ioReturnCode(value), "macOS RFCOMM %s failed with IOReturn 0x%08x", operation, value)
-}
-
-func ioReturnCode(value uint32) domain.ErrorCode {
-	switch value {
-	case 0xe00002c0, 0xe00002f0: // kIOReturnNoDevice, kIOReturnNotFound
-		return domain.CodeNotFound
-	case 0xe00002c1, 0xe00002e2: // kIOReturnNotPrivileged, kIOReturnNotPermitted
-		return domain.CodePermission
-	case 0xe00002c7: // kIOReturnUnsupported
-		return domain.CodeUnsupported
-	case 0xe00002d6: // kIOReturnTimeout
-		return domain.CodeTimeout
-	case 0xe00002cd, 0xe00002d7: // kIOReturnNotOpen, kIOReturnOffline
-		return domain.CodeDisconnected
-	case 0xe00002c2: // kIOReturnBadArgument
-		return domain.CodeUsage
-	}
-	return domain.CodeUnavailable
+	return ioreturn.Failure("RFCOMM", operation, uint32(code))
 }

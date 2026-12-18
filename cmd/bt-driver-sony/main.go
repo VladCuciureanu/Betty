@@ -157,11 +157,10 @@ func getBattery(host *protocol.Session, device protocol.Device) (*protocol.Enric
 	if err != nil {
 		return nil, protocol.Wrap(err, protocol.CodeBluetoothUnavailable)
 	}
-	raw, _ := json.Marshal(battery)
 	return &protocol.Enrichment{
 		Identification: sonyIdentification(device, model),
 		Capabilities:   sonyCapabilitiesFor(model, protocolVersion),
-		Properties:     map[string]protocol.Property{"battery": {Value: raw, Unit: "%", Display: battery.Display()}},
+		Properties:     map[string]protocol.Property{"battery": battery.Property()},
 	}, nil
 }
 

@@ -1,8 +1,6 @@
 package main
 
 import (
-	"encoding/json"
-	"errors"
 	"strings"
 	"time"
 
@@ -133,9 +131,7 @@ func batteryCapability() map[string]protocol.Capability {
 }
 
 func batteryProperty(battery protocol.BatteryComponent) protocol.Property {
-	value := protocol.SingleBattery(battery)
-	raw, _ := json.Marshal(value)
-	return protocol.Property{Value: raw, Unit: "%", Display: value.Display(), Estimated: true, Resolution: 10}
+	return protocol.SingleBattery(battery).Estimate(10)
 }
 
 // inspect identifies connected controllers by their vendor and product IDs,
@@ -184,7 +180,7 @@ func get(host *protocol.Session, request protocol.PropertyRequest) (*protocol.En
 	defer c.close()
 	enrichment := &protocol.Enrichment{Identification: identification(c.model, protocol.ConfidenceModel), Capabilities: batteryCapability()}
 	battery, ok, err := c.battery()
-	if err != nil && !isTimeout(err) {
+	if err != nil && !protocol.IsCode(err, protocol.CodeTimeout) {
 		return nil, protocol.Wrap(err, protocol.CodeBluetoothUnavailable)
 	}
 	if !ok {
@@ -195,11 +191,4 @@ func get(host *protocol.Session, request protocol.PropertyRequest) (*protocol.En
 	}
 	enrichment.Properties = map[string]protocol.Property{protocol.PropertyBattery: batteryProperty(battery)}
 	return enrichment, nil
-}
-
-// isTimeout reports whether a host call failed only because no report came:
-// a controller in basic mode may send nothing while it is idle.
-func isTimeout(err error) bool {
-	var remote *protocol.RemoteError
-	return errors.As(err, &remote) && remote.Code == string(protocol.CodeTimeout)
 }

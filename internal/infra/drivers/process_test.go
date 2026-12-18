@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -434,5 +435,26 @@ func TestASilentWatchPassesToTheNextDriver(t *testing.T) {
 	})
 	if err != nil || !handled || strings.Join(levels, ",") != "1,2" || time.Since(start) > 5*time.Second {
 		t.Fatalf("handled=%t levels=%v err=%v after %s", handled, levels, err, time.Since(start))
+	}
+}
+
+func TestAnEndedCommandLeavesWarmDriversAlone(t *testing.T) {
+	m := newTestManager(t)
+	m.SetReuse(true)
+	defer m.Close()
+	manifest := protocol.Manifest{ID: "example/warm", Name: "Warm", Version: "1"}
+	installTestDriver(t, m.root, manifest)
+	t.Setenv(testDriverEnv, manifest.ID+"=sdk")
+	if _, err := m.call(context.Background(), manifest, inspectRequest(), m.inspectBudget()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	m.InspectFor(ctx, []domain.Device{{ID: "device"}}, "scan")
+	if _, _, err := m.Property(ctx, []domain.Device{{ID: "device"}}, protocol.MethodGet, "device", "level", nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err=%v", err)
+	}
+	if _, warm := m.procs[manifest.ID]; !warm {
+		t.Fatal("an ended command killed a warm driver")
 	}
 }

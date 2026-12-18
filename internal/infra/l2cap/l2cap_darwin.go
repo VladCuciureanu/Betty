@@ -22,6 +22,7 @@ import (
 	protocol "github.com/vladcuciureanu/betty/driver"
 	"github.com/vladcuciureanu/betty/internal/domain"
 	"github.com/vladcuciureanu/betty/internal/infra/drivers"
+	"github.com/vladcuciureanu/betty/internal/infra/ioreturn"
 )
 
 type darwinHost struct {
@@ -89,7 +90,7 @@ func (h *darwinHost) OpenL2CAP(ctx context.Context, deviceID string, psm uint16)
 		if r.code != 0 || r.id <= 0 {
 			// Apple's public IOBluetooth API reaches the paired device but rejects
 			// the reserved Apple Accessory Protocol channel used by AirPods and Beats.
-			if psm == aapPSM && uint32(r.code) == ioReturnError {
+			if psm == aapPSM && uint32(r.code) == ioreturn.Error {
 				h.aapRefused.Store(true)
 				return "", domain.NewError(domain.CodeUnsupported, aapRefusal)
 			}
@@ -153,43 +154,5 @@ func parseChannel(value string) (int64, error) {
 	return id, nil
 }
 func nativeError(operation string, code int) error {
-	value := uint32(code)
-	name := ioReturnNames[value]
-	if name == "" {
-		name = "unknown IOReturn"
-	}
-	return domain.NewError(ioReturnCode(value), "macOS L2CAP %s failed: %s (0x%08x)", operation, name, value)
-}
-
-func ioReturnCode(value uint32) domain.ErrorCode {
-	switch value {
-	case 0xe00002c0, 0xe00002f0: // kIOReturnNoDevice, kIOReturnNotFound
-		return domain.CodeNotFound
-	case 0xe00002c1, 0xe00002e2: // kIOReturnNotPrivileged, kIOReturnNotPermitted
-		return domain.CodePermission
-	case 0xe00002c7: // kIOReturnUnsupported
-		return domain.CodeUnsupported
-	case 0xe00002d6: // kIOReturnTimeout
-		return domain.CodeTimeout
-	case 0xe00002cd, 0xe00002d7: // kIOReturnNotOpen, kIOReturnOffline
-		return domain.CodeDisconnected
-	case 0xe00002c2: // kIOReturnBadArgument
-		return domain.CodeUsage
-	}
-	return domain.CodeUnavailable
-}
-
-const ioReturnError uint32 = 0xe00002bc
-
-var ioReturnNames = map[uint32]string{
-	ioReturnError: "kIOReturnError",
-	0xe00002c0:    "kIOReturnNoDevice",
-	0xe00002c1:    "kIOReturnNotPrivileged",
-	0xe00002c2:    "kIOReturnBadArgument",
-	0xe00002c5:    "kIOReturnExclusiveAccess",
-	0xe00002c7:    "kIOReturnUnsupported",
-	0xe00002cd:    "kIOReturnNotOpen",
-	0xe00002d5:    "kIOReturnBusy",
-	0xe00002d6:    "kIOReturnTimeout",
-	0xe00002d7:    "kIOReturnOffline",
+	return ioreturn.Failure("L2CAP", operation, uint32(code))
 }

@@ -63,7 +63,7 @@ func connect(setup cli.Setup) (*app.Service, func(), error) {
 	ports := app.Ports{
 		Radio:     radio,
 		GATT:      client,
-		Batteries: battery.Source{Provider: battery.New()},
+		Batteries: battery.Source{Provider: battery.New(true)},
 		Drivers:   drivers.Port{Manager: manager},
 		Registry:  drivers.Port{Manager: manager},
 	}

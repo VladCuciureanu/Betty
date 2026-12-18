@@ -21,7 +21,7 @@ import (
 
 type platformProvider struct{}
 
-func newPlatformProvider() Provider { return platformProvider{} }
+func newPlatformProvider(bool) Provider { return platformProvider{} }
 
 func (platformProvider) Batteries(ctx context.Context) ([]Observation, error) {
 	if err := ctx.Err(); err != nil {

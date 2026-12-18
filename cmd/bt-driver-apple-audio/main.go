@@ -31,13 +31,23 @@ var manifest = protocol.Manifest{
 }
 
 func main() {
-	protocol.Serve(protocol.Driver{Manifest: manifest, Inspect: inspect, Get: get, Set: set})
+	protocol.Serve(appleAudio{systemKeys: systemAppleAudioKeys}.driver())
 }
 
-func get(host *protocol.Session, request protocol.PropertyRequest) (*protocol.Enrichment, error) {
+// appleAudio is the driver, with what it needs from the system.
+type appleAudio struct {
+	// systemKeys looks up a device's keys in the system's pairing records.
+	systemKeys func(protocol.Device) (appleAudioKeys, error)
+}
+
+func (a appleAudio) driver() protocol.Driver {
+	return protocol.Driver{Manifest: manifest, Inspect: inspect, Get: a.get, Set: set}
+}
+
+func (a appleAudio) get(host *protocol.Session, request protocol.PropertyRequest) (*protocol.Enrichment, error) {
 	switch request.Property {
 	case "battery":
-		return getBattery(host, request)
+		return getBattery(host, request, a.systemKeys)
 	case "noise_control":
 		if aapUnavailable(host) == "" && validateControls {
 			return controlProperty(host, request, false)
@@ -76,7 +86,7 @@ func controlProperty(host *protocol.Session, request protocol.PropertyRequest, w
 	var requested *string
 	if write {
 		var mode string
-		if err := json.Unmarshal(request.Value, &mode); err != nil || !slices.Contains(appleAudioCapabilities(profile, "")["noise_control"].Values, mode) {
+		if err := request.DecodeValue(&mode); err != nil || !slices.Contains(appleAudioCapabilities(profile, "")["noise_control"].Values, mode) {
 			return nil, protocol.Errorf(protocol.CodeUsage, "noise_control value is unsupported by this Apple audio model")
 		}
 		requested = &mode
@@ -94,16 +104,12 @@ func controlProperty(host *protocol.Session, request protocol.PropertyRequest, w
 	}, nil
 }
 
-// systemKeys looks up a device's keys in the system's pairing records; tests
-// replace it.
-var systemKeys = systemAppleAudioKeys
-
 // getBattery reads exact battery state from the requested device over AAP. It
 // first refreshes the keyring from the system's pairing records so that
 // encrypted advertisements decrypt to exact levels, and it stores the keys the
 // device reports. When the AAP read fails, a battery level taken from a
 // correlated advertisement is returned instead of the error.
-func getBattery(host *protocol.Session, request protocol.PropertyRequest) (*protocol.Enrichment, error) {
+func getBattery(host *protocol.Session, request protocol.PropertyRequest, systemKeys func(protocol.Device) (appleAudioKeys, error)) (*protocol.Enrichment, error) {
 	found := classifyDevices(request.Devices)
 	keyring, loadErr := loadKeyring(host)
 	// A keyring that fails to load is never saved over: the save would erase
@@ -155,8 +161,7 @@ func getBattery(host *protocol.Session, request protocol.PropertyRequest) (*prot
 	if properties == nil {
 		properties = map[string]protocol.Property{}
 	}
-	raw, _ := json.Marshal(battery)
-	properties["battery"] = protocol.Property{Value: raw, Unit: "%", Display: battery.Display()}
+	properties["battery"] = battery.Property()
 	enrichment.Properties = properties
 	return &enrichment, nil
 }
@@ -218,12 +223,11 @@ func enrich(found appleAudioDevices, keyring appleAudioKeyring, unavailable stri
 		}
 		e := protocol.Enrichment{Identification: &ad.identification, Properties: map[string]protocol.Property{}, Capabilities: appleAudioCapabilities(ad.profile, unavailable)}
 		if ad.exact != nil {
-			raw, _ := json.Marshal(ad.exact)
-			e.Properties["battery"] = protocol.Property{Value: raw, Unit: "%", Display: ad.exact.Display()}
+			e.Properties["battery"] = ad.exact.Property()
 		} else {
-			battery := passiveBattery(ad)
-			raw, _ := json.Marshal(battery)
-			e.Properties["battery"] = protocol.Property{Value: raw, Unit: "%", Display: batteryDisplay(ad), Estimated: true, Resolution: 10}
+			estimate := passiveBattery(ad).Estimate(10)
+			estimate.Display = batteryDisplay(ad)
+			e.Properties["battery"] = estimate
 		}
 		if found.correlated() {
 			e.PossibleMatches = []string{found.connected[0].ID}

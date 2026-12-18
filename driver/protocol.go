@@ -207,6 +207,20 @@ func SingleBattery(component BatteryComponent) BatteryValue {
 	return BatteryValue{Level: &level, Charging: component.Charging, Status: component.Status}
 }
 
+// Property returns v as an exact battery property, in percent.
+func (v BatteryValue) Property() Property {
+	raw, _ := json.Marshal(v)
+	return Property{Value: raw, Unit: "%", Display: v.Display()}
+}
+
+// Estimate returns v as a battery property estimated to within resolution
+// percent.
+func (v BatteryValue) Estimate(resolution int) Property {
+	p := v.Property()
+	p.Estimated, p.Resolution = true, resolution
+	return p
+}
+
 // Display renders the value for people, for example "80% charging" or
 // "left 89% · right 88% · case 42%".
 func (v BatteryValue) Display() string {

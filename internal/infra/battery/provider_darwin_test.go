@@ -10,7 +10,7 @@ import (
 )
 
 func TestDarwinProviderReturnsValidObservations(t *testing.T) {
-	observations, err := New().Batteries(context.Background())
+	observations, err := New(false).Batteries(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
