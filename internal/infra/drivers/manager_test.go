@@ -64,8 +64,8 @@ func TestHostL2CAPIsScopedToSelectedDevicesAndChannels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if host.openedDevice != "device" || !session.channels[channelKey{"l2cap", "channel-1"}] {
-		t.Fatalf("result=%s host=%#v channels=%v", result, host, session.channels)
+	if host.openedDevice != "device" || !session.owns("l2cap", "channel-1") {
+		t.Fatalf("result=%s host=%#v opened=%v", result, host, session.opened)
 	}
 	write, _ := json.Marshal(protocol.L2CAPWriteParams{ChannelID: "channel-1", Data: "aabb"})
 	if _, err = m.handleHost(context.Background(), manifest, protocol.Message{Method: protocol.HostL2CAPWrite, Params: write}, session); err != nil {
@@ -91,8 +91,8 @@ func TestHostRFCOMMIsPermissionAndDeviceScoped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if host.openedDevice != "sony" || host.openedService != "956c" || !session.channels[channelKey{"rfcomm", "rfcomm-1"}] {
-		t.Fatalf("result=%s host=%#v channels=%v", result, host, session.channels)
+	if host.openedDevice != "sony" || host.openedService != "956c" || !session.owns("rfcomm", "rfcomm-1") {
+		t.Fatalf("result=%s host=%#v opened=%v", result, host, session.opened)
 	}
 	write, _ := json.Marshal(protocol.RFCOMMWriteParams{ChannelID: "rfcomm-1", Data: "aabb"})
 	if _, err := m.handleHost(context.Background(), manifest, protocol.Message{Method: protocol.HostRFCOMMWrite, Params: write}, session); err != nil {
