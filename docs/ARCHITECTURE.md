@@ -1,0 +1,95 @@
+# Architecture
+
+Betty is split into four layers. Each one depends only on the layers inside
+it, so the rules about devices never depend on an operating system, and the
+use cases never depend on how they are presented.
+
+```
+presentation ─┐
+              ├──▶ application ──▶ domain
+infrastructure┘
+```
+
+`internal/archtest` enforces these rules: `go test ./...` fails when a
+package imports a layer it must not.
+
+## Layers
+
+| Layer | Package | Holds | May import |
+| --- | --- | --- | --- |
+| Domain | `internal/domain` | Devices, endpoints, properties, capabilities, batteries, adapters, GATT and driver descriptions, errors, and the rules about them: resolving a device query, merging device lists, detecting device changes, validating property input, correlating batteries by address | Nothing in Betty |
+| Application | `internal/app` | The use cases, and the ports they need | Domain |
+| Infrastructure | `internal/infra/...` | Implementations of the ports on each platform | Application, domain, the driver SDK, other infrastructure |
+| Presentation | `internal/presentation/...` | The command line, `bt serve`, and the JSON contract | Application, domain, other presentation |
+
+`cmd/bt` is the composition root: it builds the infrastructure for the
+platform, hands it to the application as ports, and hands the application to
+the command line. It is the only package that sees every layer.
+
+The public driver SDK in `driver/` and the drivers in `cmd/bt-driver-*`
+sit outside the layers. Only `internal/infra/drivers` speaks the driver
+protocol; the rest of Betty sees drivers through the application's `Drivers`
+port.
+
+## Application
+
+`app.Service` offers every use case:
+
+- **Queries:** `List`, `Scan`, `Inspect`, `Capabilities`, `GetProperty`,
+  `GetPropertyAll`, `Adapters`, `GATTServices`, `GATTCharacteristics`,
+  `GATTDescriptors`, `GATTRead`, `GATTReadDescriptor`, `GATTMTUOf`,
+  `ListDrivers`, `CheckDriver`.
+- **Commands:** `Pair`, `Unpair`, `Connect`, `Disconnect`, `SetProperty`,
+  `SetAdapter`, `GATTWriteValue`, `GATTWriteDescriptor`, `InstallDriver`,
+  `UpgradeDriver`, `RemoveDriver`, `ExportDriverState`, `ImportDriverState`.
+- **Watches,** which run until their context ends: `WatchProperty`,
+  `WatchDevices`, `GATTWatch`.
+
+It reaches the outside world only through ports (`app.Ports`):
+
+| Port | Purpose | Implemented by |
+| --- | --- | --- |
+| `Radio` | The platform's own Bluetooth stack: list, scan, pair, connect | `infra/platform` (IOBluetooth, BlueZ, WinRT) |
+| `AdapterControl` | Report and change the local adapter; optional | `infra/platform` (changes are unsupported on macOS) |
+| `GATT` | BLE scanning and GATT | `infra/ble` (tinygo.org/x/bluetooth) |
+| `BatterySource` | Batteries the OS reports by address; optional | `infra/battery` (HID, IOBluetooth, `system_profiler`) |
+| `Drivers` | Optional device drivers; optional | `infra/drivers` |
+
+Use cases report warnings and diagnostics to the `app.Reporter` that their
+context carries (`app.WithReporter`). The command line passes its renderer;
+`bt serve` passes one reporter per request, so warnings reach the right
+response.
+
+## Presentation
+
+- `presentation/cli` parses arguments, runs the use case, and renders the
+  result as text or as a JSON envelope. It also maps errors to exit codes.
+- `presentation/serve` answers `bt serve` requests by calling the same use
+  cases; see [the design](design/bt-serve.md).
+- `presentation/jsonapi` defines every JSON shape in
+  [the JSON API](JSON_API.md) and maps domain and application values to
+  them. Changing it changes the public contract; the golden files in
+  `presentation/cli/testdata` catch any change to the output.
+- `presentation/input` parses values given as text, such as adapter settings
+  and hex data, the same way for both.
+
+## Infrastructure
+
+| Package | Does |
+| --- | --- |
+| `infra/platform` | The per-OS `Radio` and adapter control |
+| `infra/ble` | BLE scanning and GATT, and the GATT host drivers use |
+| `infra/bluez` | BlueZ D-Bus helpers |
+| `infra/btsock` | Linux Bluetooth socket I/O |
+| `infra/l2cap`, `infra/rfcomm` | The L2CAP and RFCOMM channels drivers open |
+| `infra/hid` | HID collections for drivers (Windows) |
+| `infra/battery` | Batteries the OS reports, and the Windows battery helper |
+| `infra/sysprofiler` | A safe reader of macOS `system_profiler` |
+| `infra/drivers` | Installs, matches, and runs drivers over the driver protocol |
+
+## Tests
+
+- Domain rules are tested in `internal/domain`.
+- Use cases are tested end to end through the command line and `bt serve`,
+  against fakes of the ports, in `presentation/cli`.
+- Each infrastructure package tests its own platform code.
