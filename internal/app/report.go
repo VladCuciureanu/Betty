@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
+	"runtime/debug"
 	"time"
 
 	"github.com/vladcuciureanu/betty/internal/domain"
@@ -38,7 +40,9 @@ func (discard) Warn(string, ...any)   {}
 func (discard) Debugf(string, ...any) {}
 
 // ClassifyContextError turns a bare context error into a timeout or
-// cancellation error. Errors that already carry a code are kept.
+// cancellation error. Errors that already carry a code are kept. A timeout
+// keeps context.DeadlineExceeded as its cause, so a presentation can say how
+// to allow longer.
 func ClassifyContextError(err error, interrupted context.Context, timeout time.Duration) error {
 	if err == nil || domain.AsError(err).Code != domain.CodeInternal {
 		return err
@@ -49,9 +53,28 @@ func ClassifyContextError(err error, interrupted context.Context, timeout time.D
 		return e
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
-		e := domain.NewError(domain.CodeTimeout, "timed out after %s; use --timeout to allow longer", timeout)
+		e := domain.NewError(domain.CodeTimeout, "timed out after %s", timeout)
 		e.Cause = err
 		return e
 	}
 	return err
 }
+
+// Recovered turns a recovered panic into an internal error that keeps the
+// stack, so a bug fails one operation instead of the whole process. Call it
+// as recover's argument in a deferred function:
+//
+//	defer func() { if r := recover(); r != nil { err = app.Recovered(r) } }()
+func Recovered(value any) error {
+	e := domain.NewError(domain.CodeInternal, "internal error: %v", value)
+	e.Cause = &panicError{value: value, stack: debug.Stack()}
+	return e
+}
+
+// panicError keeps what a panic carried and where it happened.
+type panicError struct {
+	value any
+	stack []byte
+}
+
+func (p *panicError) Error() string { return fmt.Sprintf("panic: %v\n%s", p.value, p.stack) }

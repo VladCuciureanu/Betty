@@ -55,6 +55,11 @@ func (c *cli) get(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
+		for i := range outcomes {
+			if outcomes[i].Err != nil {
+				outcomes[i].Err = domain.AsError(input.WithDeadlineHint(outcomes[i].Err, timeoutHint))
+			}
+		}
 		return c.render.Data(propertyEntriesView(outcomes))
 	}
 	result, err := c.service.GetProperty(ctx, args[0], args[1])
@@ -226,6 +231,11 @@ func (c *cli) driverCommand(ctx context.Context, args []string) error {
 			install = s.UpgradeDriver
 		}
 		driver, err := install(ctx, args[1])
+		if args[0] == "upgrade" && domain.AsError(err).Code == domain.CodeNotFound {
+			hinted := *domain.AsError(err)
+			hinted.Message += "; use bt driver install"
+			return &hinted
+		}
 		if err != nil {
 			return err
 		}

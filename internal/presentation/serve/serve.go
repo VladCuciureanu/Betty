@@ -36,6 +36,9 @@ operations on one device run one at a time. subscribe sends events with the
 request's ID until cancel or the end of the session. Pairing never prompts.
 The session ends when stdin closes. See docs/design/bt-serve.md.`
 
+// timeoutHint tells apps how to give a request longer.
+const timeoutHint = "set timeout_ms to allow longer"
+
 // maxLine bounds one request line.
 const maxLine = 1 << 20
 
@@ -194,10 +197,10 @@ func (s *session) start(r request) {
 			s.mu.Unlock()
 			cancel()
 		}()
-		data, warnings, err := s.run(ctx, r, p)
+		data, warnings, err := s.guard(ctx, r, p)
 		response := message{Type: "response", ID: r.ID, Data: data, Warnings: warnings}
 		if err != nil {
-			response.Data, response.Error = nil, jsonapi.FromError(err)
+			response.Data, response.Error = nil, jsonapi.FromError(input.WithDeadlineHint(err, timeoutHint))
 		}
 		s.write(response)
 	}()
@@ -224,6 +227,20 @@ func (r *reporter) Warn(format string, args ...any) {
 }
 
 func (r *reporter) Debugf(format string, args ...any) { r.debugf(format, args...) }
+
+// guard runs a request so that a bug fails only that request, never the
+// session other requests and subscriptions share.
+func (s *session) guard(ctx context.Context, r request, p params) (data any, warnings []string, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			data, warnings, err = nil, nil, app.Recovered(recovered)
+			if s.options.Debugf != nil {
+				s.options.Debugf("request %s: %v", r.ID, errors.Unwrap(err))
+			}
+		}
+	}()
+	return s.run(ctx, r, p)
+}
 
 func (s *session) run(ctx context.Context, r request, p params) (any, []string, error) {
 	call, err := s.plan(r.Method, p)
@@ -361,6 +378,11 @@ func (s *session) plan(method string, p params) (call, error) {
 		if p.All {
 			return call{run: func(ctx context.Context, _ callContext) (any, error) {
 				outcomes, err := svc.GetPropertyAll(ctx, p.Property)
+				for i := range outcomes {
+					if outcomes[i].Err != nil {
+						outcomes[i].Err = domain.AsError(input.WithDeadlineHint(outcomes[i].Err, timeoutHint))
+					}
+				}
 				return jsonapi.FromPropertyOutcomes(outcomes), err
 			}}, need(p.Property)
 		}

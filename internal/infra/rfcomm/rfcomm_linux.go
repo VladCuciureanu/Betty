@@ -33,11 +33,11 @@ func (h *host) OpenRFCOMM(ctx context.Context, deviceID, serviceUUID string) (st
 	}
 	fd, err := unix.Socket(unix.AF_BLUETOOTH, unix.SOCK_STREAM|unix.SOCK_NONBLOCK|unix.SOCK_CLOEXEC, unix.BTPROTO_RFCOMM)
 	if err != nil {
-		return "", translateSocketError("open RFCOMM socket", err)
+		return "", btsock.Error("open RFCOMM socket", err)
 	}
 	if err = btsock.Connect(ctx, fd, &unix.SockaddrRFCOMM{Addr: rfcommAddress(address), Channel: channel}); err != nil {
 		_ = unix.Close(fd)
-		return "", fmt.Errorf("connect RFCOMM service %s: %w", serviceUUID, err)
+		return "", btsock.Error("connect RFCOMM service "+serviceUUID, err)
 	}
 	return h.channels.Add(fd), nil
 }
@@ -50,7 +50,7 @@ func (h *host) ReadRFCOMM(ctx context.Context, channelID string, max int) ([]byt
 		if errors.Is(err, btsock.ErrPeerClosed) {
 			return domain.NewError(domain.CodeDisconnected, "RFCOMM channel closed by the device")
 		}
-		return err
+		return btsock.Error("read RFCOMM channel", err)
 	})
 	return data, err
 }
@@ -60,7 +60,7 @@ func (h *host) WriteRFCOMM(ctx context.Context, channelID string, data []byte) (
 	err := h.channels.Use(channelID, func(fd int) error {
 		var err error
 		written, err = btsock.WriteAll(ctx, fd, data)
-		return err
+		return btsock.Error("write RFCOMM channel", err)
 	})
 	return written, err
 }
@@ -76,11 +76,11 @@ func resolveChannel(ctx context.Context, address [6]byte, serviceUUID string) (u
 	}
 	fd, err := unix.Socket(unix.AF_BLUETOOTH, unix.SOCK_SEQPACKET|unix.SOCK_NONBLOCK|unix.SOCK_CLOEXEC, unix.BTPROTO_L2CAP)
 	if err != nil {
-		return 0, translateSocketError("open Bluetooth SDP socket", err)
+		return 0, btsock.Error("open Bluetooth SDP socket", err)
 	}
 	defer unix.Close(fd)
 	if err := btsock.Connect(ctx, fd, &unix.SockaddrL2{PSM: 0x0001, Addr: address}); err != nil {
-		return 0, fmt.Errorf("connect Bluetooth SDP: %w", err)
+		return 0, btsock.Error("connect Bluetooth SDP", err)
 	}
 	transaction := uint16(1)
 	var continuation []byte
@@ -88,15 +88,15 @@ func resolveChannel(ctx context.Context, address [6]byte, serviceUUID string) (u
 	for pages := 0; pages < 8; pages++ {
 		request := serviceAttributeRequest(transaction, uuid, continuation)
 		if _, err := btsock.Write(ctx, fd, request); err != nil {
-			return 0, fmt.Errorf("write Bluetooth SDP request: %w", err)
+			return 0, btsock.Error("write Bluetooth SDP request", err)
 		}
 		response, err := btsock.Read(ctx, fd, 65535)
 		if err != nil {
-			return 0, fmt.Errorf("read Bluetooth SDP response: %w", err)
+			return 0, btsock.Error("read Bluetooth SDP response", err)
 		}
 		page, next, err := parseServiceAttributeResponse(response, transaction)
 		if err != nil {
-			return 0, err
+			return 0, invalidSDP(err)
 		}
 		attributes = append(attributes, page...)
 		if len(next) == 0 {
@@ -108,7 +108,7 @@ func resolveChannel(ctx context.Context, address [6]byte, serviceUUID string) (u
 		continuation = next
 		transaction++
 	}
-	return 0, fmt.Errorf("Bluetooth SDP response exceeded continuation limit")
+	return 0, invalidSDP(errors.New("the response exceeded the continuation limit"))
 }
 
 func serviceAttributeRequest(transaction uint16, uuid [16]byte, continuation []byte) []byte {
@@ -188,9 +188,10 @@ func rfcommAddress(address [6]byte) [6]byte {
 	return out
 }
 
-func translateSocketError(operation string, err error) error {
-	if errors.Is(err, unix.EPERM) || errors.Is(err, unix.EACCES) {
-		return domain.NewError(domain.CodePermission, "%s requires Bluetooth socket permission", operation)
-	}
-	return fmt.Errorf("%s: %w", operation, err)
+// invalidSDP reports a service-discovery response Betty cannot parse. The
+// device sent it, so trying again may help.
+func invalidSDP(err error) error {
+	e := domain.NewError(domain.CodeUnavailable, "the device sent an invalid Bluetooth SDP response: %v", err)
+	e.Cause = err
+	return e
 }

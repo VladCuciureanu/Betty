@@ -26,10 +26,7 @@ func (h *linuxHost) OpenL2CAP(ctx context.Context, deviceID string, psm uint16) 
 	}
 	fd, err := unix.Socket(unix.AF_BLUETOOTH, unix.SOCK_SEQPACKET|unix.SOCK_NONBLOCK|unix.SOCK_CLOEXEC, unix.BTPROTO_L2CAP)
 	if err != nil {
-		if errors.Is(err, unix.EPERM) || errors.Is(err, unix.EACCES) {
-			return "", domain.NewError(domain.CodePermission, "opening a Bluetooth L2CAP connection was denied by the system security policy")
-		}
-		return "", fmt.Errorf("open Linux L2CAP socket: %w", err)
+		return "", btsock.Error("open L2CAP socket", err)
 	}
 	// unix.SockaddrL2 takes the address in display order.
 	if err := btsock.Connect(ctx, fd, &unix.SockaddrL2{PSM: psm, Addr: address}); err != nil {
@@ -37,7 +34,7 @@ func (h *linuxHost) OpenL2CAP(ctx context.Context, deviceID string, psm uint16) 
 		if ctx.Err() != nil {
 			return "", err
 		}
-		return "", fmt.Errorf("connect Linux L2CAP PSM 0x%04x: %w", psm, err)
+		return "", btsock.Error(fmt.Sprintf("connect L2CAP PSM 0x%04x", psm), err)
 	}
 	return h.channels.Add(fd), nil
 }
@@ -52,7 +49,7 @@ func (h *linuxHost) ReadL2CAP(ctx context.Context, channelID string, max int) ([
 		if errors.Is(err, btsock.ErrPeerClosed) {
 			return domain.NewError(domain.CodeDisconnected, "L2CAP channel closed by the device")
 		}
-		return err
+		return btsock.Error("read L2CAP channel", err)
 	})
 	return data, err
 }
@@ -62,7 +59,7 @@ func (h *linuxHost) WriteL2CAP(ctx context.Context, channelID string, data []byt
 	err := h.channels.Use(channelID, func(fd int) error {
 		var err error
 		written, err = btsock.Write(ctx, fd, data)
-		return err
+		return btsock.Error("write L2CAP channel", err)
 	})
 	return written, err
 }

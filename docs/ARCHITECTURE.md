@@ -87,6 +87,29 @@ response.
 | `infra/sysprofiler` | A safe reader of macOS `system_profiler` |
 | `infra/drivers` | Installs, matches, and runs drivers over the driver protocol |
 
+## Errors
+
+Expected failures are errors: `domain.Error` values with a stable code from
+[the JSON API](JSON_API.md), a message, and whether trying again may help.
+Each layer has one job with them:
+
+| Layer | Does |
+| --- | --- |
+| Domain | Defines the codes, and fails its own rules: a device query matching nothing or several devices, invalid property input |
+| Application | Fails use cases (`unsupported`, `driver_required`), and turns a bare context error into `timeout` or `canceled` |
+| Infrastructure | Translates every OS, socket, D-Bus and driver failure into a code where it happens, keeping the original as the cause. Anything left untranslated reaches people as `internal`, so that code means a bug in Betty |
+| Presentation | Maps codes to exit statuses and JSON errors, and adds advice in its own terms, such as `--timeout` for the command line and `timeout_ms` for `bt serve` |
+
+Messages below presentation never name a flag or a command, since the same
+error reaches the command line, `bt serve` and drivers.
+
+Panics are bugs. The command line and each `bt serve` request recover them
+as an `internal` error, with the stack shown under `--verbose`, so a bug
+exits 1 instead of crashing, and fails one request instead of the session.
+Goroutines that run port calls on their own, such as a scan, recover
+theirs too, since a panic there would otherwise end the process. Drivers
+recover theirs in the driver SDK.
+
 ## Tests
 
 - Domain rules are tested in `internal/domain`.

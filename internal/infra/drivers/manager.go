@@ -323,7 +323,7 @@ func (m *Manager) Upgrade(ctx context.Context, source string) (protocol.Manifest
 				return manifest, domain.NewError(domain.CodeUnsupported, "driver %s is bundled with Betty or managed by a package manager; upgrade it with that installer", manifest.ID)
 			}
 		}
-		return manifest, domain.NewError(domain.CodeNotFound, "driver %s is not installed; use bt driver install", manifest.ID)
+		return manifest, domain.NewError(domain.CodeNotFound, "driver %s is not installed", manifest.ID)
 	}
 	return manifest, m.place(manifest, source, dir)
 }

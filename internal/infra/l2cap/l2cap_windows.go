@@ -123,7 +123,7 @@ func (h *windowsHost) OpenL2CAP(ctx context.Context, deviceID string, psm uint16
 	if err == nil {
 		err = fmt.Errorf("profile driver rejected L2CAP connection (NTSTATUS 0x%08x)", binary.LittleEndian.Uint32(output[4:]))
 	}
-	return "", fmt.Errorf("connect Windows Apple Audio L2CAP PSM 0x%04x: %w", psm, err)
+	return "", profileDriverError(fmt.Sprintf("connect Apple Audio L2CAP PSM 0x%04x", psm), err)
 }
 
 // probeDriver opens one profile driver instance and returns the address of
@@ -164,7 +164,7 @@ func openBoundInstance(paths []string, address uint64, probe func(string) (sysca
 	if len(probeErrs) > 0 {
 		// The matching instance may be the one that could not be opened,
 		// for example because another process holds its exclusive handle.
-		return syscall.InvalidHandle, fmt.Errorf("open Windows Apple Audio profile driver for %s: %w", formatAddress(address), errors.Join(probeErrs...))
+		return syscall.InvalidHandle, profileDriverError("open the Apple Audio profile driver for "+formatAddress(address), errors.Join(probeErrs...))
 	}
 	return syscall.InvalidHandle, domain.NewError(domain.CodeUnsupported, "the Windows Apple Audio Bluetooth profile driver is not bound to %s; pair the device with Windows and make sure the driver is installed for it", formatAddress(address))
 }
@@ -205,7 +205,7 @@ func (h *windowsHost) ReadL2CAP(ctx context.Context, channelID string, maxBytes 
 		if errors.Is(err, syscall.Errno(121)) || errors.Is(err, syscall.Errno(258)) || errors.Is(err, syscall.Errno(1460)) {
 			return nil, domain.NewError(domain.CodeTimeout, "timed out waiting for Apple audio data")
 		}
-		return nil, fmt.Errorf("receive Windows Apple Audio L2CAP data: %w", err)
+		return nil, profileDriverError("receive Apple Audio L2CAP data", err)
 	}
 	return output[:n], nil
 }
@@ -222,7 +222,7 @@ func (h *windowsHost) WriteL2CAP(ctx context.Context, channelID string, data []b
 	_, err = ioctl(channel.handle, ioctlSend, data, nil)
 	channel.mu.Unlock()
 	if err != nil {
-		return 0, fmt.Errorf("send Windows Apple Audio L2CAP data: %w", err)
+		return 0, profileDriverError("send Apple Audio L2CAP data", err)
 	}
 	return len(data), nil
 }
@@ -339,4 +339,25 @@ func ioctl(handle syscall.Handle, code uint32, input, output []byte) (int, error
 		return 0, fmt.Errorf("Windows profile driver returned invalid byte count %d", returned)
 	}
 	return int(returned), nil
+}
+
+// profileDriverError classifies a failure of the Betty profile driver or the
+// link it carries. The device or another process caused it, not Betty, so it
+// is never internal.
+func profileDriverError(operation string, err error) error {
+	code := domain.CodeUnavailable
+	switch {
+	case errors.Is(err, syscall.Errno(1167)), errors.Is(err, syscall.Errno(1236)), errors.Is(err, syscall.Errno(64)):
+		// ERROR_DEVICE_NOT_CONNECTED, ERROR_CONNECTION_ABORTED and
+		// ERROR_NETNAME_DELETED: the link went away.
+		code = domain.CodeDisconnected
+	case errors.Is(err, syscall.Errno(32)):
+		// ERROR_SHARING_VIOLATION: another process holds the channel.
+		e := domain.NewError(code, "%s: another process is using the device's Apple Audio channel", operation)
+		e.Cause = err
+		return e
+	}
+	e := domain.NewError(code, "%s: %v", operation, err)
+	e.Cause = err
+	return e
 }

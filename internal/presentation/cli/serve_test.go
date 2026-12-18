@@ -225,3 +225,16 @@ func TestServeSubscribesToDevices(t *testing.T) {
 	}
 	s.end()
 }
+
+func TestServeTimeoutsSayHowToAllowLongerInItsOwnTerms(t *testing.T) {
+	h := newHarness()
+	speaker := classicDevice("os:1", "Speaker", "AA:BB:CC:DD:EE:02")
+	speaker.Paired = false
+	s := startServeOn(t, h, &blockingBackend{fakeBackend{known: []domain.Device{speaker}}})
+	s.send(`{"schema_version":1,"type":"request","id":"1","method":"pair","params":{"device":"Speaker","timeout_ms":100}}`)
+	reply := s.next()
+	if reply.Error == nil || domain.ErrorCode(reply.Error.Code) != domain.CodeTimeout || !strings.Contains(reply.Error.Message, "timeout_ms") || strings.Contains(reply.Error.Message, "--timeout") {
+		t.Fatalf("reply=%+v", reply.Error)
+	}
+	s.end()
+}

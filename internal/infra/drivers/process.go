@@ -293,12 +293,27 @@ func (m *Manager) hostReply(ctx context.Context, item protocol.Manifest, request
 	result, err := m.handleHost(ctx, item, request, session)
 	reply := protocol.Message{Protocol: protocol.Version, Type: protocol.TypeHostResponse, ID: request.ID, Result: result}
 	if err != nil {
-		hostErr := domain.AsError(err)
+		hostErr := domain.AsError(hostCallError(err))
 		reply.Error = hostErr.Message
 		reply.ErrorCode = string(hostErr.Code)
 		reply.Details = hostErr.Details
 	}
 	return reply
+}
+
+// hostCallError gives a bare context error the code a driver can act on: a
+// read that waited out its timeout_ms is a timeout, not a host bug.
+func hostCallError(err error) error {
+	var typed *domain.Error
+	switch {
+	case errors.As(err, &typed):
+		return err
+	case errors.Is(err, context.DeadlineExceeded):
+		return domain.NewError(domain.CodeTimeout, "the host call timed out")
+	case errors.Is(err, context.Canceled):
+		return domain.NewError(domain.CodeCanceled, "the host call was canceled")
+	}
+	return err
 }
 
 func driverFailure(item protocol.Manifest, format string, args ...any) error {
@@ -332,7 +347,19 @@ func readMessage(r *bufio.Reader, limit int) ([]byte, error) {
 }
 
 // readManifest runs "driver --manifest" with a deadline and an output limit.
+// A failure means path is not a working driver, which is a usage error.
 func readManifest(ctx context.Context, path string) (protocol.Manifest, error) {
+	manifest, err := runManifest(ctx, path)
+	var typed *domain.Error
+	if err != nil && !errors.As(err, &typed) {
+		e := domain.NewError(domain.CodeUsage, "%s is not a Betty driver: %v", path, err)
+		e.Cause = err
+		return manifest, e
+	}
+	return manifest, err
+}
+
+func runManifest(ctx context.Context, path string) (protocol.Manifest, error) {
 	var manifest protocol.Manifest
 	ctx, cancel := context.WithTimeout(ctx, defaultManifestTimeout)
 	defer cancel()
