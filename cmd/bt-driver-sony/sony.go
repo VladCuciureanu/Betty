@@ -200,14 +200,8 @@ func (s *sonySession) close() {
 func (s *sonySession) send(dataType byte, payload []byte) error {
 	frame := encodeSonyFrame(dataType, s.sequence, payload)
 	s.sequence ^= 1
-	written, err := s.host.WriteRFCOMM(s.channelID, frame)
-	if err != nil {
-		return err
-	}
-	if written != len(frame) {
-		return fmt.Errorf("short Sony RFCOMM write: wrote %d of %d bytes", written, len(frame))
-	}
-	return nil
+	_, err := s.host.WriteRFCOMM(s.channelID, frame)
+	return err
 }
 
 // receive returns the next frame that isn't an acknowledgement, and
@@ -252,14 +246,8 @@ func (s *sonySession) receive(timeoutMS int) (sonyFrame, error) {
 
 func (s *sonySession) sendWithSequence(dataType, sequence byte, payload []byte) error {
 	frame := encodeSonyFrame(dataType, sequence, payload)
-	written, err := s.host.WriteRFCOMM(s.channelID, frame)
-	if err != nil {
-		return err
-	}
-	if written != len(frame) {
-		return fmt.Errorf("short Sony RFCOMM write")
-	}
-	return nil
+	_, err := s.host.WriteRFCOMM(s.channelID, frame)
+	return err
 }
 
 func (s *sonySession) query(payload []byte, opcode, subtype byte) ([]byte, error) {

@@ -91,7 +91,6 @@ type message struct {
 type session struct {
 	service *app.Service
 	options Options
-	ctx     context.Context
 
 	writeMu sync.Mutex
 	encoder *json.Encoder
@@ -111,7 +110,7 @@ func Run(ctx context.Context, service *app.Service, options Options) error {
 		options.Debugf = func(string, ...any) {}
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	s := &session{service: service, options: options, ctx: ctx, encoder: json.NewEncoder(options.Out), requests: map[string]context.CancelFunc{}, queues: map[string]*deviceQueue{}}
+	s := &session{service: service, options: options, encoder: json.NewEncoder(options.Out), requests: map[string]context.CancelFunc{}, queues: map[string]*deviceQueue{}}
 	defer func() {
 		cancel()
 		s.running.Wait()
@@ -125,7 +124,7 @@ func Run(ctx context.Context, service *app.Service, options Options) error {
 				s.write(message{Type: "response", Error: jsonapi.FromError(domain.NewError(domain.CodeUsage, "invalid request line; each line must be a JSON request with schema_version 1, type, id and method"))})
 				return nil
 			}
-			s.start(r)
+			s.start(ctx, r)
 		}
 		if errors.Is(err, io.EOF) || ctx.Err() != nil {
 			return nil
@@ -158,7 +157,8 @@ func (s *session) write(m message) {
 	_ = s.encoder.Encode(m)
 }
 
-func (s *session) start(r request) {
+// start runs r within the session context, or answers it at once.
+func (s *session) start(sessionCtx context.Context, r request) {
 	var p params
 	if len(r.Params) > 0 {
 		if err := json.Unmarshal(r.Params, &p); err != nil {
@@ -178,7 +178,7 @@ func (s *session) start(r request) {
 		s.write(message{Type: "response", ID: r.ID, Data: map[string]bool{"cancelled": true}})
 		return
 	}
-	ctx, cancel := context.WithCancel(s.ctx)
+	ctx, cancel := context.WithCancel(sessionCtx)
 	s.mu.Lock()
 	if _, busy := s.requests[r.ID]; busy {
 		s.mu.Unlock()
@@ -234,9 +234,7 @@ func (s *session) guard(ctx context.Context, r request, p params) (data any, war
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			data, warnings, err = nil, nil, app.Recovered(recovered)
-			if s.options.Debugf != nil {
-				s.options.Debugf("request %s: %v", r.ID, errors.Unwrap(err))
-			}
+			s.options.Debugf("request %s: %v", r.ID, errors.Unwrap(err))
 		}
 	}()
 	return s.run(ctx, r, p)

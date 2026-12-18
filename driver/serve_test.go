@@ -212,3 +212,32 @@ func TestTypedHostCalls(t *testing.T) {
 		t.Fatalf("read params=%s err=%v", calls[2].Params, err)
 	}
 }
+
+func TestDecodeValueRejectsAMissingValue(t *testing.T) {
+	var mode string
+	for _, raw := range []string{"", "null", " null "} {
+		if err := (PropertyRequest{Property: "mode", Value: json.RawMessage(raw)}).DecodeValue(&mode); !IsCode(err, CodeUsage) {
+			t.Errorf("%q: err=%v", raw, err)
+		}
+	}
+	if err := (PropertyRequest{Property: "mode", Value: json.RawMessage(`"anc"`)}).DecodeValue(&mode); err != nil || mode != "anc" {
+		t.Fatalf("mode=%q err=%v", mode, err)
+	}
+}
+
+func TestBatteryPropertiesAndShortWrites(t *testing.T) {
+	exact := SingleBattery(BatteryComponent{Level: 80}).Property()
+	estimate := SingleBattery(BatteryComponent{Level: 80}).Estimate(10)
+	if string(exact.Value) != `{"level":80}` || exact.Unit != "%" || exact.Display != "80%" || exact.Estimated {
+		t.Fatalf("exact=%+v", exact)
+	}
+	if !estimate.Estimated || estimate.Resolution != 10 {
+		t.Fatalf("estimate=%+v", estimate)
+	}
+	if err := shortWrite(3, 4, nil); !IsCode(err, CodeBluetoothUnavailable) {
+		t.Fatalf("short write: %v", err)
+	}
+	if IsCode(nil, CodeInternal) {
+		t.Fatal("nil carries no code")
+	}
+}

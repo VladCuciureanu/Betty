@@ -71,9 +71,14 @@ type hidpValueCaps struct {
 	Rest            [6]uint16
 }
 
-type platformProvider struct{}
+type platformProvider struct {
+	// servesHelper says this executable can run as the helper.
+	servesHelper bool
+}
 
-func newPlatformProvider() Provider { return platformProvider{} }
+func newPlatformProvider(servesHelper bool) Provider {
+	return platformProvider{servesHelper: servesHelper}
+}
 
 // Reading a report from a Bluetooth HID device that is asleep blocks for
 // about five seconds before failing. Windows' HID driver ignores
@@ -83,8 +88,8 @@ func newPlatformProvider() Provider { return platformProvider{} }
 // arrives within readBudget, and exits without waiting for the rest.
 const readBudget = time.Second
 
-func (platformProvider) Batteries(ctx context.Context) ([]Observation, error) {
-	if !helperEnabled {
+func (p platformProvider) Batteries(ctx context.Context) ([]Observation, error) {
+	if !p.servesHelper {
 		return nil, nil
 	}
 	collections, err := hid.Collections()

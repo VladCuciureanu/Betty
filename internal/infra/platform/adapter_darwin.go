@@ -15,13 +15,14 @@ import (
 	"unsafe"
 
 	"github.com/vladcuciureanu/betty/internal/domain"
+	"github.com/vladcuciureanu/betty/internal/infra/ioreturn"
 )
 
 func (*darwinBackend) Adapters(context.Context) ([]domain.Adapter, error) {
 	var address, name *C.char
 	var powered C.int
 	if result := uint32(C.betty_adapter(&address, &name, &powered)); result != 0 {
-		if result == ioReturnNoDevice {
+		if result == ioreturn.NoDevice {
 			return nil, domain.NewError(domain.CodeUnavailable, "macOS reports no Bluetooth controller")
 		}
 		return nil, darwinError("read adapter", result)
@@ -64,7 +65,7 @@ func setDarwinPower(ctx context.Context, on bool) error {
 	if on {
 		want = 1
 	}
-	if result := uint32(C.betty_set_adapter_power(want)); result == ioReturnUnsupported {
+	if result := uint32(C.betty_set_adapter_power(want)); result == ioreturn.Unsupported {
 		return domain.NewError(domain.CodeUnsupported, "this macOS release lacks the private API Betty uses for adapter power")
 	} else if result != 0 {
 		return darwinError("set adapter power", result)

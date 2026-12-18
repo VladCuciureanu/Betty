@@ -153,53 +153,40 @@ func (s *checkSession) send(ctx context.Context, request protocol.Request) (prot
 	if err := s.encoder.Encode(request); err != nil {
 		return response, fmt.Errorf("write request: %w", err)
 	}
-	type read struct {
-		raw []byte
-		err error
-	}
 	deadline := time.After(checkRequestTimeout)
-	for {
-		next := make(chan read, 1)
+	next := func() ([]byte, error) {
+		type read struct {
+			raw []byte
+			err error
+		}
+		done := make(chan read, 1)
 		go func() {
 			raw, err := readMessage(s.reader, maxMessageSize)
-			next <- read{raw, err}
+			done <- read{raw, err}
 		}()
-		var message read
 		select {
 		case <-ctx.Done():
-			return response, ctx.Err()
+			return nil, ctx.Err()
 		case <-deadline:
-			return response, fmt.Errorf("no response within %s", checkRequestTimeout)
-		case message = <-next:
+			return nil, fmt.Errorf("no response within %s", checkRequestTimeout)
+		case r := <-done:
+			if errors.Is(r.err, io.EOF) {
+				return nil, errors.New("exited without responding")
+			}
+			return r.raw, r.err
 		}
-		if errors.Is(message.err, io.EOF) {
-			return response, errors.New("exited without responding")
-		}
-		if message.err != nil {
-			return response, message.err
-		}
-		var header protocol.Message
-		if err := json.Unmarshal(message.raw, &header); err != nil {
-			return response, fmt.Errorf("invalid message: %v", err)
-		}
-		if header.Type == protocol.TypeHostRequest {
-			s.refuse(header)
-			continue
-		}
-		if header.Type != protocol.TypeResponse {
-			return response, fmt.Errorf("sent message type %q, want %q", header.Type, protocol.TypeResponse)
-		}
-		if header.ID != request.ID {
-			return response, fmt.Errorf("answered request %q instead of %q", header.ID, request.ID)
-		}
-		if header.Protocol != protocol.Version {
-			return response, fmt.Errorf("answered with protocol %d, want %d", header.Protocol, protocol.Version)
-		}
-		if err := json.Unmarshal(message.raw, &response); err != nil {
-			return response, fmt.Errorf("invalid response: %v", err)
-		}
-		return response, nil
 	}
+	response, err := exchange{next: next, host: func(call protocol.Message) error {
+		s.refuse(call)
+		return nil
+	}}.await(request.ID)
+	if err != nil {
+		return response, err
+	}
+	if response.Protocol != protocol.Version {
+		return response, fmt.Errorf("answered with protocol %d, want %d", response.Protocol, protocol.Version)
+	}
+	return response, nil
 }
 
 func (s *checkSession) refuse(call protocol.Message) {

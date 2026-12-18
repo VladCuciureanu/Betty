@@ -259,14 +259,8 @@ func parsePrivateKeys(packet []byte) (appleAudioKeys, error) {
 }
 
 func writeAAP(host *protocol.Session, channelID string, packet []byte) error {
-	written, err := host.WriteL2CAP(channelID, packet)
-	if err != nil {
-		return err
-	}
-	if written != len(packet) {
-		return fmt.Errorf("short AAP write: wrote %d of %d bytes", written, len(packet))
-	}
-	return nil
+	_, err := host.WriteL2CAP(channelID, packet)
+	return err
 }
 
 func parseExactBattery(packet []byte) (exactBattery, error) {

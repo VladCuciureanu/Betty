@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	protocol "github.com/vladcuciureanu/betty/driver"
 	"github.com/vladcuciureanu/betty/internal/domain"
@@ -336,5 +337,30 @@ func TestStateFileMistakesAreUsageErrors(t *testing.T) {
 	}
 	if _, err := m.readStorage(id); err == nil || !strings.Contains(err.Error(), "corrupt") {
 		t.Errorf("corrupt storage: err=%v", err)
+	}
+}
+
+func TestAPathDriversManifestIsReadOnceUntilTheFileChanges(t *testing.T) {
+	t.Setenv(testDriverEnv, "example/path=sdk")
+	dir := t.TempDir()
+	path := writeTestDriver(t, dir, protocol.Manifest{ID: "example/path", Name: "Path", Version: "1"})
+	m := NewAt(t.TempDir())
+	if item, ok := m.pathManifest(path); !ok || item.ID != "example/path" {
+		t.Fatalf("item=%+v ok=%t", item, ok)
+	}
+	// Without its manifest file the test driver can't answer, so only the
+	// cache can.
+	if err := os.Remove(filepath.Join(dir, "manifest.json")); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := m.pathManifest(path); !ok {
+		t.Fatal("the manifest was read again although the file did not change")
+	}
+	later := time.Now().Add(time.Minute)
+	if err := os.Chtimes(path, later, later); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := m.pathManifest(path); ok {
+		t.Fatal("a changed driver kept its old manifest")
 	}
 }

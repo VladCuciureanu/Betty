@@ -9,7 +9,7 @@ import (
 
 type platformProvider struct{}
 
-func newPlatformProvider() Provider { return platformProvider{} }
+func newPlatformProvider(bool) Provider { return platformProvider{} }
 func (platformProvider) Batteries(context.Context) ([]Observation, error) {
 	return nil, nil
 }

@@ -2,10 +2,8 @@ package drivers
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
-	"slices"
 	"sync/atomic"
 	"time"
 
@@ -23,18 +21,7 @@ func (m *Manager) Watch(ctx context.Context, devices []domain.Device, deviceID, 
 	if err != nil {
 		return false, err
 	}
-	related := []string{deviceID}
-	for _, d := range devices {
-		if d.ID == deviceID {
-			related = append(related, d.PossibleMatches...)
-		}
-	}
-	var candidates []domain.Device
-	for _, d := range devices {
-		if slices.Contains(related, d.ID) || slices.Contains(d.PossibleMatches, deviceID) {
-			candidates = append(candidates, d)
-		}
-	}
+	candidates := candidates(devices, deviceID)
 	for _, item := range installed {
 		if !matchesAny(item.Match, candidates) {
 			continue
@@ -74,54 +61,38 @@ func (m *Manager) watchOne(ctx context.Context, item protocol.Manifest, devices 
 	})
 	defer firstEvent.Stop()
 	handled := false
-	for {
-		raw, err := readMessage(p.reader, maxMessageSize)
-		if silent.Load() {
-			return false, driverFailure(item, "sent no event within %s of a watch", m.inspectBudget())
+	response, err := m.messages(ctx, p, item, session, func(event protocol.Response) error {
+		m.relayWarnings(ctx, item.ID, event.Enrichments)
+		devices = domain.ApplyEnrichments(devices, domainEnrichments(item.ID, event.Enrichments))
+		handled = true
+		firstEvent.Stop()
+		if err := onChange(devices); err != nil {
+			return changeFailed{err}
 		}
-		if errors.Is(err, io.EOF) {
-			if ctx.Err() != nil {
-				return handled, nil
-			}
-			return handled, driverFailure(item, "exited during a watch")
-		}
-		if err != nil {
-			return handled, driverFailure(item, "%v", err)
-		}
-		var message protocol.Response
-		if err := json.Unmarshal(raw, &message); err != nil {
-			return handled, driverFailure(item, "invalid message: %v", err)
-		}
-		switch message.Type {
-		case protocol.TypeHostRequest:
-			var call protocol.Message
-			_ = json.Unmarshal(raw, &call)
-			if err := p.encoder.Encode(m.hostReply(ctx, item, call, session)); err != nil {
-				return handled, driverFailure(item, "write host response: %v", err)
-			}
-		case protocol.TypeEvent:
-			if message.ID != request.ID {
-				return handled, driverFailure(item, "sent an event for request %q instead of %q", message.ID, request.ID)
-			}
-			m.relayWarnings(ctx, item.ID, message.Enrichments)
-			devices = domain.ApplyEnrichments(devices, domainEnrichments(item.ID, message.Enrichments))
-			handled = true
-			firstEvent.Stop()
-			if err := onChange(devices); err != nil {
-				return true, err
-			}
-		case protocol.TypeResponse:
-			if message.ID != request.ID {
-				return handled, driverFailure(item, "answered request %q instead of %q", message.ID, request.ID)
-			}
-			_, err := checkResponse(item, message)
-			if !handled && err != nil && domain.AsError(err).Code == domain.CodeUnsupported {
-				// An older driver that knows no watch method.
-				return false, nil
-			}
-			return handled, err
-		default:
-			return handled, driverFailure(item, "sent unexpected message type %q", message.Type)
-		}
+		return nil
+	}).await(request.ID)
+	var failed changeFailed
+	switch {
+	case silent.Load():
+		return false, driverFailure(item, "sent no event within %s of a watch", m.inspectBudget())
+	case errors.As(err, &failed):
+		return true, failed.err
+	case errors.Is(err, io.EOF) && ctx.Err() != nil:
+		return handled, nil
+	case errors.Is(err, io.EOF):
+		return handled, driverFailure(item, "exited during a watch")
+	case err != nil:
+		return handled, driverFailure(item, "%v", err)
 	}
+	_, err = checkResponse(item, response)
+	if !handled && err != nil && domain.AsError(err).Code == domain.CodeUnsupported {
+		// An older driver that knows no watch method.
+		return false, nil
+	}
+	return handled, err
 }
+
+// changeFailed carries the watch caller's own error through the exchange.
+type changeFailed struct{ err error }
+
+func (c changeFailed) Error() string { return c.err.Error() }

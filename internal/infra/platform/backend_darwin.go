@@ -19,17 +19,8 @@ import (
 	"unsafe"
 
 	"github.com/vladcuciureanu/betty/internal/domain"
+	"github.com/vladcuciureanu/betty/internal/infra/ioreturn"
 	"github.com/vladcuciureanu/betty/internal/infra/sysprofiler"
-)
-
-const (
-	ioReturnNoDevice      uint32 = 0xe00002c0
-	ioReturnNotPrivileged uint32 = 0xe00002c1
-	ioReturnUnsupported   uint32 = 0xe00002c7
-	ioReturnBusy          uint32 = 0xe00002d5
-	ioReturnTimeout       uint32 = 0xe00002d6
-	ioReturnNotPermitted  uint32 = 0xe00002e2
-	ioReturnAborted       uint32 = 0xe00002eb
 )
 
 type darwinBackend struct{ pairing PairingIO }
@@ -192,23 +183,23 @@ func darwinCall(ctx context.Context, d domain.Device, operation string, agent *p
 
 func darwinError(operation string, code uint32) error {
 	switch code {
-	case ioReturnNoDevice:
+	case ioreturn.NoDevice:
 		return domain.NewError(domain.CodeNotFound, "macOS has no Bluetooth device with that address")
-	case ioReturnNotPrivileged, ioReturnNotPermitted:
+	case ioreturn.NotPrivileged, ioreturn.NotPermitted:
 		return domain.NewError(domain.CodePermission, "macOS denied Bluetooth %s (IOReturn 0x%08x)", operation, code)
-	case ioReturnUnsupported:
+	case ioreturn.Unsupported:
 		return domain.NewError(domain.CodeUnsupported, "macOS does not support Bluetooth %s for this device", operation)
-	case ioReturnTimeout:
+	case ioreturn.Timeout:
 		return domain.NewError(domain.CodeTimeout, "macOS Bluetooth %s timed out", operation)
-	case ioReturnAborted:
+	case ioreturn.Aborted:
 		return domain.NewError(domain.CodeTimeout, "macOS Bluetooth %s was cancelled", operation)
-	case ioReturnBusy:
+	case ioreturn.Busy:
 		return domain.NewError(domain.CodeUnavailable, "macOS Bluetooth is busy (IOReturn 0x%08x)", code)
 	}
 	if operation == "pair" {
 		return domain.NewError(domain.CodeAuthentication, "macOS pairing failed (IOReturn 0x%08x)", code)
 	}
-	return domain.NewError(domain.CodeUnavailable, "macOS Bluetooth %s failed (IOReturn 0x%08x)", operation, code)
+	return ioreturn.Failure("Bluetooth", operation, code)
 }
 
 // timeoutMillis is the time left before ctx's deadline, rounded up so a

@@ -52,7 +52,11 @@ type Provider interface {
 	Batteries(context.Context) ([]Observation, error)
 }
 
-func New() Provider { return newPlatformProvider() }
+// New returns this platform's battery provider. servesHelper says that this
+// executable runs ServeHelper first, as bt does, so the provider may start
+// it as the Windows battery helper; nothing else, such as a test binary,
+// should say so.
+func New(servesHelper bool) Provider { return newPlatformProvider(servesHelper) }
 
 // Source adapts a Provider to the application's battery source.
 type Source struct{ Provider Provider }
@@ -66,18 +70,13 @@ func (s Source) Batteries(ctx context.Context) ([]domain.BatteryReading, error) 
 // that Windows needs (see provider_windows.go).
 const helperArgument = "__hid-battery-helper"
 
-// helperEnabled is set once ServeHelper has run, so that only bt itself,
-// never a test binary, is started as the helper.
-var helperEnabled bool
-
 // ServeHelper must be called first in bt's main. When args ask for the
 // battery helper it runs it, writing to stdout, and returns true, and bt
-// should exit. Otherwise it lets providers start bt as the helper.
+// should exit.
 func ServeHelper(args []string, stdout io.Writer) bool {
 	if len(args) == 1 && args[0] == helperArgument {
 		runHelper(stdout)
 		return true
 	}
-	helperEnabled = true
 	return false
 }

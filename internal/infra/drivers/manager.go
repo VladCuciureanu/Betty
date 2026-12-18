@@ -49,14 +49,20 @@ type Manager struct {
 	rfcomm   RFCOMMHost
 	gattHost GATTHost
 	hid      HIDHost
+
+	manifestsMu sync.Mutex
+	manifests   map[string]cachedManifest
 }
 
 func New() *Manager {
-	if root := os.Getenv("BETTY_DRIVER_DIR"); root != "" {
-		return &Manager{root: root, bundled: bundledDriverRoot(), systemBundled: systemBundledDriverRoot(), host: UnsupportedHost{}, rfcomm: UnsupportedRFCOMMHost{}, gattHost: UnsupportedGATTHost{}, hid: UnsupportedHIDHost{}}
+	root := os.Getenv("BETTY_DRIVER_DIR")
+	if root == "" {
+		config, _ := os.UserConfigDir()
+		root = filepath.Join(config, "betty", "drivers")
 	}
-	root, _ := os.UserConfigDir()
-	return &Manager{root: filepath.Join(root, "betty", "drivers"), bundled: bundledDriverRoot(), systemBundled: systemBundledDriverRoot(), host: UnsupportedHost{}, rfcomm: UnsupportedRFCOMMHost{}, gattHost: UnsupportedGATTHost{}, hid: UnsupportedHIDHost{}}
+	m := NewAt(root)
+	m.bundled, m.systemBundled = bundledDriverRoot(), systemBundledDriverRoot()
+	return m
 }
 func NewAt(root string) *Manager {
 	return &Manager{root: root, host: UnsupportedHost{}, rfcomm: UnsupportedRFCOMMHost{}, gattHost: UnsupportedGATTHost{}, hid: UnsupportedHIDHost{}}
@@ -118,6 +124,10 @@ func (m *Manager) InspectFor(ctx context.Context, devices []domain.Device, purpo
 	installed, _ := m.List()
 	host := m.lazyHostInfo()
 	for _, item := range installed {
+		if ctx.Err() != nil {
+			// Starting the rest would only kill them, warm ones included.
+			break
+		}
 		if !matchesAny(item.Match, devices) {
 			continue
 		}
@@ -141,24 +151,17 @@ func (m *Manager) Property(ctx context.Context, devices []domain.Device, method,
 	if err != nil {
 		return devices, false, err
 	}
-	// The selected device and its possible matches decide which drivers
-	// may own it.
-	related := []string{deviceID}
-	for _, d := range devices {
-		if d.ID == deviceID {
-			related = append(related, d.PossibleMatches...)
-		}
-	}
-	var candidates []domain.Device
-	for _, d := range devices {
-		if slices.Contains(related, d.ID) || slices.Contains(d.PossibleMatches, deviceID) {
-			candidates = append(candidates, d)
-		}
-	}
+	candidates := candidates(devices, deviceID)
 	handled := false
 	var operationErr, declined error
 	host := m.lazyHostInfo()
 	for _, item := range installed {
+		if err := ctx.Err(); err != nil {
+			if operationErr == nil {
+				operationErr = err
+			}
+			break
+		}
 		if !matchesAny(item.Match, candidates) {
 			continue
 		}
@@ -342,6 +345,43 @@ func (m *Manager) Remove(id string) (err error) {
 	}
 	return domain.NewError(domain.CodeNotFound, "driver %q is not installed", id)
 }
+
+// pathManifest returns the valid manifest of the driver executable at
+// path. Running "--manifest" starts a process, so the answer is kept until
+// the file changes.
+func (m *Manager) pathManifest(path string) (protocol.Manifest, bool) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return protocol.Manifest{}, false
+	}
+	m.manifestsMu.Lock()
+	cached, ok := m.manifests[path]
+	m.manifestsMu.Unlock()
+	if ok && cached.modTime.Equal(info.ModTime()) && cached.size == info.Size() {
+		return cached.manifest, cached.valid
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	item, err := readManifest(ctx, path)
+	cancel()
+	cached = cachedManifest{modTime: info.ModTime(), size: info.Size(), manifest: item, valid: err == nil && validateManifest(item) == nil}
+	m.manifestsMu.Lock()
+	if m.manifests == nil {
+		m.manifests = map[string]cachedManifest{}
+	}
+	m.manifests[path] = cached
+	m.manifestsMu.Unlock()
+	return cached.manifest, cached.valid
+}
+
+// cachedManifest is a driver executable's manifest as of one version of
+// the file.
+type cachedManifest struct {
+	modTime  time.Time
+	size     int64
+	manifest protocol.Manifest
+	valid    bool
+}
+
 func (m *Manager) List() (_ []protocol.Manifest, err error) {
 	defer func() { err = fileError(err) }()
 	byID := map[string]protocol.Manifest{}
@@ -372,10 +412,7 @@ func (m *Manager) List() (_ []protocol.Manifest, err error) {
 		if err != nil {
 			continue
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		item, err := readManifest(ctx, path)
-		cancel()
-		if err == nil && item.ID == id && validateManifest(item) == nil {
+		if item, ok := m.pathManifest(path); ok && item.ID == id {
 			if _, exists := byID[id]; !exists {
 				byID[id] = item
 			}
@@ -485,12 +522,25 @@ func driverErrorCode(value string) domain.ErrorCode {
 }
 
 func hasPermission(driver protocol.Manifest, want string) bool {
-	for _, permission := range driver.Permissions {
-		if permission == want {
-			return true
+	return slices.Contains(driver.Permissions, want)
+}
+
+// candidates are the device with deviceID and the devices that may be it,
+// as possible matches either way: they decide which drivers may own it.
+func candidates(devices []domain.Device, deviceID string) []domain.Device {
+	related := []string{deviceID}
+	for _, d := range devices {
+		if d.ID == deviceID {
+			related = append(related, d.PossibleMatches...)
 		}
 	}
-	return false
+	var out []domain.Device
+	for _, d := range devices {
+		if slices.Contains(related, d.ID) || slices.Contains(d.PossibleMatches, deviceID) {
+			out = append(out, d)
+		}
+	}
+	return out
 }
 
 func (m *Manager) storageGet(driver protocol.Manifest, key string) (string, bool, error) {

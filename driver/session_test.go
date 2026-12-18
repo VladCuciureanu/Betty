@@ -16,7 +16,7 @@ func TestSessionHostCall(t *testing.T) {
 	go func() {
 		_ = hostEncoder.Encode(Request{Protocol: Version, Type: TypeRequest, ID: "request-1", Method: "inspect"})
 	}()
-	request, err := session.Receive()
+	request, err := session.receive()
 	if err != nil || request.ID != "request-1" {
 		t.Fatalf("request=%#v err=%v", request, err)
 	}

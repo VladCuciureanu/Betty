@@ -34,19 +34,31 @@ func (s *Session) Unavailable(channel string, psm uint16) (reason string, ok boo
 	return "", false
 }
 
+// NewSession returns a session that reads Betty's messages from input and
+// writes the driver's to output. Serve makes one; build your own to test a
+// handler against a fake host.
 func NewSession(input io.Reader, output io.Writer) *Session {
 	return &Session{decoder: json.NewDecoder(input), encoder: json.NewEncoder(output)}
 }
-func (s *Session) Receive() (Request, error) {
+
+// receive reads the next request.
+func (s *Session) receive() (Request, error) {
 	var request Request
 	err := s.decoder.Decode(&request)
 	return request, err
 }
-func (s *Session) Respond(response Response) error {
+
+// respond answers the current request. Serve calls it exactly once per
+// request, as the protocol requires; handlers return their result instead.
+func (s *Session) respond(response Response) error {
 	response.Protocol = Version
 	response.Type = TypeResponse
 	return s.encoder.Encode(response)
 }
+
+// CallHost makes the host call method with params and decodes its result
+// into result, which may be nil. The typed methods, such as OpenL2CAP, wrap
+// it; call it directly only for a host method the SDK does not wrap yet.
 func (s *Session) CallHost(method string, params, result any) error {
 	s.nextID++
 	id := "host-" + strconv.FormatUint(s.nextID, 10)

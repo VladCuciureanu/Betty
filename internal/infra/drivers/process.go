@@ -227,42 +227,32 @@ func gone(item protocol.Manifest, format string, args ...any) error {
 // serve sends one request to a running driver and returns its response,
 // answering host calls on the way. It kills the process if ctx ends first.
 func (m *Manager) serve(ctx context.Context, p *driverProcess, item protocol.Manifest, request protocol.Request) (protocol.Response, error) {
-	var response protocol.Response
 	stop := context.AfterFunc(ctx, func() { _ = p.cmd.Process.Kill() })
 	defer stop()
 	session := newHostSession(request.Devices)
 	defer m.closeSession(session)
 	if err := p.encoder.Encode(request); err != nil {
-		return response, gone(item, "write request: %v", err)
+		return protocol.Response{}, gone(item, "write request: %v", err)
 	}
-	for {
-		raw, err := readMessage(p.reader, maxMessageSize)
-		if errors.Is(err, io.EOF) {
-			return response, gone(item, "exited without responding")
-		}
-		if err != nil {
-			return response, driverFailure(item, "%v", err)
-		}
-		var header protocol.Message
-		if err := json.Unmarshal(raw, &header); err != nil {
-			return response, driverFailure(item, "invalid message: %v", err)
-		}
-		if header.Type == protocol.TypeHostRequest {
-			if err := p.encoder.Encode(m.hostReply(ctx, item, header, session)); err != nil {
-				return response, driverFailure(item, "write host response: %v", err)
-			}
-			continue
-		}
-		if header.Type != protocol.TypeResponse {
-			return response, driverFailure(item, "sent unexpected message type %q", header.Type)
-		}
-		if header.ID != request.ID {
-			return response, driverFailure(item, "answered request %q instead of %q", header.ID, request.ID)
-		}
-		if err := json.Unmarshal(raw, &response); err != nil {
-			return response, driverFailure(item, "invalid response: %v", err)
-		}
-		return response, nil
+	response, err := m.messages(ctx, p, item, session, nil).await(request.ID)
+	if errors.Is(err, io.EOF) {
+		return response, gone(item, "exited without responding")
+	}
+	if err != nil {
+		return response, driverFailure(item, "%v", err)
+	}
+	return response, nil
+}
+
+// messages talks to the driver process p for one request, answering its
+// host calls within session.
+func (m *Manager) messages(ctx context.Context, p *driverProcess, item protocol.Manifest, session *hostSession, event func(protocol.Response) error) exchange {
+	return exchange{
+		next: func() ([]byte, error) { return readMessage(p.reader, maxMessageSize) },
+		host: func(call protocol.Message) error {
+			return p.encoder.Encode(m.hostReply(ctx, item, call, session))
+		},
+		event: event,
 	}
 }
 

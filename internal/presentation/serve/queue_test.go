@@ -60,7 +60,7 @@ func (silentGATT) Read(ctx context.Context, _, _ string) ([]byte, error) {
 
 func TestASubscriptionsReadsUseItsTimeout(t *testing.T) {
 	var out syncBuffer
-	s := &session{service: app.New(app.Ports{Radio: bleSensor{}, GATT: silentGATT{}}), options: Options{Timeout: time.Hour}, encoder: json.NewEncoder(&out), queues: map[string]*deviceQueue{}}
+	s := &session{service: app.New(app.Ports{Radio: bleSensor{}, GATT: silentGATT{}}), options: Options{Timeout: time.Hour, Debugf: func(string, ...any) {}}, encoder: json.NewEncoder(&out), queues: map[string]*deviceQueue{}}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {

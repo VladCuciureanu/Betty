@@ -5,6 +5,7 @@ import (
 	"crypto/cipher"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -281,7 +282,7 @@ func TestAnUnreadableKeyringIsNotOverwritten(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		defer child.Close()
-		done <- protocol.Driver{Manifest: manifest, Inspect: inspect, Get: get, Set: set}.Run(nil, child, child)
+		done <- testDriver().Run(nil, child, child)
 	}()
 	betty := &fakeBetty{
 		t:       t,
@@ -416,7 +417,7 @@ func TestAppleAudioDriverServesOverProtocol(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		defer child.Close()
-		done <- protocol.Driver{Manifest: manifest, Inspect: inspect, Get: get, Set: set}.Run(nil, child, child)
+		done <- testDriver().Run(nil, child, child)
 	}()
 	betty := &fakeBetty{
 		t:       t,
@@ -485,7 +486,7 @@ func TestNoiseControlWriteWaitsForTheRequestedMode(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		defer child.Close()
-		done <- protocol.Driver{Manifest: manifest, Inspect: inspect, Get: get, Set: set}.Run(nil, child, child)
+		done <- testDriver().Run(nil, child, child)
 	}()
 	betty := &fakeBetty{
 		t:       t,
@@ -521,7 +522,7 @@ func TestWithoutAAPNoiseControlIsUnsupportedAndBatteryComesFromAdvertisements(t 
 	done := make(chan error, 1)
 	go func() {
 		defer child.Close()
-		done <- protocol.Driver{Manifest: manifest, Inspect: inspect, Get: get, Set: set}.Run(nil, child, child)
+		done <- testDriver().Run(nil, child, child)
 	}()
 	betty := &fakeBetty{t: t, encoder: json.NewEncoder(host), decoder: json.NewDecoder(host), storage: map[string]string{},
 		host: &protocol.HostInfo{Unavailable: []protocol.UnavailableChannel{{Channel: protocol.PermissionL2CAP, PSM: airPodsPSM, Reason: "no AAP here"}}}}
@@ -554,17 +555,15 @@ func TestWithoutAAPNoiseControlIsUnsupportedAndBatteryComesFromAdvertisements(t 
 func batteryReadLookups(t *testing.T, storage map[string]string) int {
 	t.Helper()
 	lookups := 0
-	original := systemKeys
-	systemKeys = func(protocol.Device) (appleAudioKeys, error) {
+	driver := appleAudio{systemKeys: func(protocol.Device) (appleAudioKeys, error) {
 		lookups++
 		return appleAudioKeys{}, fmt.Errorf("no access")
-	}
-	t.Cleanup(func() { systemKeys = original })
+	}}.driver()
 	host, child := net.Pipe()
 	done := make(chan error, 1)
 	go func() {
 		defer child.Close()
-		done <- protocol.Driver{Manifest: manifest, Inspect: inspect, Get: get, Set: set}.Run(nil, child, child)
+		done <- driver.Run(nil, child, child)
 	}()
 	betty := &fakeBetty{
 		t:       t,
@@ -597,4 +596,11 @@ func TestUnknownKeysAreLookedUpInTheKeychain(t *testing.T) {
 	if lookups := batteryReadLookups(t, map[string]string{}); lookups != 1 {
 		t.Fatalf("the keychain was asked %d times, want 1", lookups)
 	}
+}
+
+// testDriver is the driver with no access to the system's pairing records.
+func testDriver() protocol.Driver {
+	return appleAudio{systemKeys: func(protocol.Device) (appleAudioKeys, error) {
+		return appleAudioKeys{}, errors.New("tests never read the system's pairing records")
+	}}.driver()
 }

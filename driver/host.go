@@ -38,7 +38,7 @@ func (s *Session) WriteL2CAP(channelID string, data []byte) (int, error) {
 		Written int `json:"written"`
 	}
 	err := s.CallHost(HostL2CAPWrite, L2CAPWriteParams{ChannelID: channelID, Data: hex.EncodeToString(data)}, &result)
-	return result.Written, err
+	return result.Written, shortWrite(result.Written, len(data), err)
 }
 
 // CloseL2CAP closes a channel. Betty also closes every channel left open when
@@ -75,7 +75,7 @@ func (s *Session) WriteRFCOMM(channelID string, data []byte) (int, error) {
 		Written int `json:"written"`
 	}
 	err := s.CallHost(HostRFCOMMWrite, RFCOMMWriteParams{ChannelID: channelID, Data: hex.EncodeToString(data)}, &result)
-	return result.Written, err
+	return result.Written, shortWrite(result.Written, len(data), err)
 }
 
 // CloseRFCOMM closes a channel. Betty also closes every channel left open when
@@ -223,4 +223,13 @@ func decodeHostData(data string) ([]byte, error) {
 		return nil, fmt.Errorf("host returned invalid hexadecimal data: %w", err)
 	}
 	return decoded, nil
+}
+
+// shortWrite turns a write that did not take all of its data into an error,
+// so a driver never sends half a packet unawares.
+func shortWrite(written, want int, err error) error {
+	if err == nil && written != want {
+		return Errorf(CodeBluetoothUnavailable, "the host wrote %d of %d bytes", written, want)
+	}
+	return err
 }
