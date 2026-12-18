@@ -5,93 +5,33 @@ package btsock
 import (
 	"context"
 	"errors"
-	"strconv"
-	"sync"
 	"time"
 
 	"golang.org/x/sys/unix"
 
-	"github.com/vladcuciureanu/betty/internal/domain"
+	"github.com/vladcuciureanu/betty/internal/infra/handles"
 )
 
 // Channels tracks open sockets by ID. Every read or write holds its channel
 // for as long as it runs, so Close can't close the file descriptor under it
 // and let the kernel hand the same number to another socket.
-type Channels struct {
-	kind   string // "L2CAP" or "RFCOMM", for messages
-	prefix string // ID prefix
-
-	mu   sync.Mutex
-	open map[string]*channel
-	next uint64
-}
-
-type channel struct {
-	fd int
-	// In use while held for reading; Close holds it for writing.
-	inUse  sync.RWMutex
-	closed bool // set under the Channels lock
-}
+type Channels struct{ open *handles.Registry[int] }
 
 func NewChannels(kind, prefix string) *Channels {
-	return &Channels{kind: kind, prefix: prefix, open: map[string]*channel{}}
+	return &Channels{open: handles.New[int](kind+" channel", prefix)}
 }
 
 // Add registers an open socket and returns its ID.
-func (c *Channels) Add(fd int) string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.next++
-	id := c.prefix + strconv.FormatUint(c.next, 10)
-	c.open[id] = &channel{fd: fd}
-	return id
-}
+func (c *Channels) Add(fd int) string { return c.open.Add(fd) }
 
 // Use runs f with the channel's file descriptor while holding the channel
 // open.
-func (c *Channels) Use(id string, f func(fd int) error) error {
-	c.mu.Lock()
-	ch, ok := c.open[id]
-	if ok {
-		ch.inUse.RLock()
-	}
-	c.mu.Unlock()
-	if !ok {
-		return c.notOpen(id)
-	}
-	err := f(ch.fd)
-	ch.inUse.RUnlock()
-	c.mu.Lock()
-	closed := ch.closed
-	c.mu.Unlock()
-	if closed {
-		// The error f saw came from Close shutting the socket down.
-		return c.notOpen(id)
-	}
-	return err
-}
+func (c *Channels) Use(id string, f func(fd int) error) error { return c.open.Use(id, f) }
 
 // Close closes a channel. It wakes any read or write still using the
 // channel, waits for them to return, and only then closes the descriptor.
 func (c *Channels) Close(id string) error {
-	c.mu.Lock()
-	ch, ok := c.open[id]
-	if ok {
-		delete(c.open, id)
-		ch.closed = true
-	}
-	c.mu.Unlock()
-	if !ok {
-		return c.notOpen(id)
-	}
-	_ = unix.Shutdown(ch.fd, unix.SHUT_RDWR)
-	ch.inUse.Lock()
-	defer ch.inUse.Unlock()
-	return unix.Close(ch.fd)
-}
-
-func (c *Channels) notOpen(id string) error {
-	return domain.NewError(domain.CodeNotFound, "%s channel %q is not open", c.kind, id)
+	return c.open.Close(id, func(fd int) { _ = unix.Shutdown(fd, unix.SHUT_RDWR) }, unix.Close)
 }
 
 // ErrPeerClosed reports a read of zero bytes: the device closed the channel.

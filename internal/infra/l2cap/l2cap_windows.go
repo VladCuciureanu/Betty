@@ -7,10 +7,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
@@ -19,6 +17,7 @@ import (
 	"github.com/vladcuciureanu/betty/internal/domain"
 	"github.com/vladcuciureanu/betty/internal/infra/btsock"
 	"github.com/vladcuciureanu/betty/internal/infra/drivers"
+	"github.com/vladcuciureanu/betty/internal/infra/handles"
 )
 
 // Windows does not expose arbitrary Bluetooth Classic L2CAP channels to a
@@ -82,16 +81,14 @@ type windowsChannel struct {
 }
 
 type windowsHost struct {
-	mu       sync.Mutex
-	channels map[string]*windowsChannel
-	next     atomic.Uint64
+	channels *handles.Registry[*windowsChannel]
 }
 
 // New returns this platform's L2CAP host. local is the address of the adapter
 // channels leave from, or "" to let the OS choose; platforms with one
 // adapter ignore it.
 func New(string) (drivers.Host, error) {
-	return &windowsHost{channels: map[string]*windowsChannel{}}, nil
+	return &windowsHost{channels: handles.New[*windowsChannel]("L2CAP channel", "windows-")}, nil
 }
 
 // profileDriverMissing is why no L2CAP channel can open without the Betty
@@ -132,11 +129,7 @@ func (h *windowsHost) OpenL2CAP(ctx context.Context, deviceID string, psm uint16
 	output := make([]byte, 8)
 	_, err = ioctl(handle, ioctlConnect, input, output)
 	if err == nil && binary.LittleEndian.Uint32(output[:4]) != 0 {
-		id := "windows-" + strconv.FormatUint(h.next.Add(1), 10)
-		h.mu.Lock()
-		h.channels[id] = &windowsChannel{handle: handle}
-		h.mu.Unlock()
-		return id, nil
+		return h.channels.Add(&windowsChannel{handle: handle}), nil
 	}
 	_ = closeWindowsHandle(handle)
 	if err == nil {
@@ -200,13 +193,9 @@ func formatAddress(address uint64) string {
 }
 
 func (h *windowsHost) ReadL2CAP(ctx context.Context, channelID string, maxBytes int) ([]byte, error) {
-	channel, err := h.channel(channelID)
-	if err != nil {
-		return nil, err
-	}
 	// Like the other platforms, a read waits until data arrives or ctx
-	// ends. It waits in short slices so that a close, which needs the
-	// channel's lock, never waits long behind it.
+	// ends. It waits in short slices, each holding the channel, so that a
+	// close never waits long behind it.
 	output := make([]byte, maxBytes)
 	for {
 		slice := readSlice
@@ -222,9 +211,16 @@ func (h *windowsHost) ReadL2CAP(ctx context.Context, channelID string, maxBytes 
 		}
 		input := make([]byte, 4)
 		binary.LittleEndian.PutUint32(input, uint32(slice.Milliseconds()))
-		channel.mu.Lock()
-		n, err := ioctl(channel.handle, ioctlReceive, input, output)
-		channel.mu.Unlock()
+		var n int
+		var err error
+		if useErr := h.channels.Use(channelID, func(channel *windowsChannel) error {
+			channel.mu.Lock()
+			defer channel.mu.Unlock()
+			n, err = ioctl(channel.handle, ioctlReceive, input, output)
+			return nil
+		}); useErr != nil {
+			return nil, useErr
+		}
 		if err == nil {
 			return output[:n], nil
 		}
@@ -241,13 +237,15 @@ func (h *windowsHost) WriteL2CAP(ctx context.Context, channelID string, data []b
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	channel, err := h.channel(channelID)
-	if err != nil {
-		return 0, err
+	var err error
+	if useErr := h.channels.Use(channelID, func(channel *windowsChannel) error {
+		channel.mu.Lock()
+		defer channel.mu.Unlock()
+		_, err = ioctl(channel.handle, ioctlSend, data, nil)
+		return nil
+	}); useErr != nil {
+		return 0, useErr
 	}
-	channel.mu.Lock()
-	_, err = ioctl(channel.handle, ioctlSend, data, nil)
-	channel.mu.Unlock()
 	if err != nil {
 		return 0, profileDriverError("send Apple Audio L2CAP data", err)
 	}
@@ -255,26 +253,11 @@ func (h *windowsHost) WriteL2CAP(ctx context.Context, channelID string, data []b
 }
 
 func (h *windowsHost) CloseL2CAP(_ context.Context, channelID string) error {
-	h.mu.Lock()
-	channel, ok := h.channels[channelID]
-	if ok {
-		delete(h.channels, channelID)
-	}
-	h.mu.Unlock()
-	if !ok {
-		return domain.NewError(domain.CodeNotFound, "L2CAP channel %q is not open", channelID)
-	}
-	channel.mu.Lock()
-	_, disconnectErr := ioctl(channel.handle, ioctlDisconnect, nil, nil)
-	closeErr := closeWindowsHandle(channel.handle)
-	channel.mu.Unlock()
-	if disconnectErr != nil {
-		return disconnectErr
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	return nil
+	return h.channels.Close(channelID, nil, func(channel *windowsChannel) error {
+		_, disconnectErr := ioctl(channel.handle, ioctlDisconnect, nil, nil)
+		closeErr := closeWindowsHandle(channel.handle)
+		return errors.Join(disconnectErr, closeErr)
+	})
 }
 
 func closeWindowsHandle(handle syscall.Handle) error {
@@ -283,16 +266,6 @@ func closeWindowsHandle(handle syscall.Handle) error {
 		return callErr
 	}
 	return nil
-}
-
-func (h *windowsHost) channel(id string) (*windowsChannel, error) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	channel, ok := h.channels[id]
-	if !ok {
-		return nil, domain.NewError(domain.CodeNotFound, "L2CAP channel %q is not open", id)
-	}
-	return channel, nil
 }
 
 func windowsAddress(deviceID string) (uint64, error) {
