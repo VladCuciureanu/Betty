@@ -14,10 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vladcuciureanu/betty/internal/ble"
 	"github.com/vladcuciureanu/betty/internal/domain"
-	"github.com/vladcuciureanu/betty/internal/driver"
-	"github.com/vladcuciureanu/betty/internal/hidbattery"
 )
 
 type fakeBackend struct {
@@ -94,10 +91,10 @@ func (b *fakeBLE) Scan(context.Context) ([]domain.Device, error) {
 	defer b.mu.Unlock()
 	return b.devices, b.scanErr
 }
-func (*fakeBLE) Services(context.Context, string) ([]ble.Service, error) {
+func (*fakeBLE) Services(context.Context, string) ([]domain.GATTService, error) {
 	return nil, nil
 }
-func (*fakeBLE) Characteristics(context.Context, string, string) ([]ble.Characteristic, error) {
+func (*fakeBLE) Characteristics(context.Context, string, string) ([]domain.GATTCharacteristic, error) {
 	return nil, nil
 }
 func (b *fakeBLE) Read(context.Context, string, string) ([]byte, error) {
@@ -109,8 +106,8 @@ func (b *fakeBLE) Read(context.Context, string, string) ([]byte, error) {
 func (*fakeBLE) Write(context.Context, string, string, []byte, bool) error         { return nil }
 func (b *fakeBLE) Watch(context.Context, string, string, func([]byte) error) error { return b.watchErr }
 func (*fakeBLE) MTU(context.Context, string) (int, error)                          { return 247, nil }
-func (*fakeBLE) Descriptors(context.Context, string, string) ([]ble.Descriptor, error) {
-	return []ble.Descriptor{{CharacteristicUUID: "2a37", UUID: "00002902-0000-1000-8000-00805f9b34fb"}}, nil
+func (*fakeBLE) Descriptors(context.Context, string, string) ([]domain.GATTDescriptor, error) {
+	return []domain.GATTDescriptor{{CharacteristicUUID: "2a37", UUID: "00002902-0000-1000-8000-00805f9b34fb"}}, nil
 }
 func (b *fakeBLE) ReadDescriptor(context.Context, string, string, string) ([]byte, error) {
 	return []byte{0x01, 0x00}, nil
@@ -123,24 +120,21 @@ func (b *fakeBLE) DeviceInformation(context.Context, string) (map[string]string,
 	return b.info, b.err
 }
 
-type fakeHID struct{ observations []hidbattery.Observation }
+type fakeHID struct{ readings []domain.BatteryReading }
 
-func (h fakeHID) Batteries(context.Context) ([]hidbattery.Observation, error) {
-	return h.observations, nil
+func (h fakeHID) Batteries(context.Context) ([]domain.BatteryReading, error) {
+	return h.readings, nil
 }
 
 // fakes connects bt to fake infrastructure.
-func fakes(radio app.Radio, gatt app.GATT, batteries hidbattery.Provider) Connect {
+func fakes(radio app.Radio, gatt app.GATT, batteries app.BatterySource) Connect {
 	return func(Setup) (*app.Service, func(), error) {
 		return newService(radio, gatt, batteries, nil), nil, nil
 	}
 }
 
-func newService(radio app.Radio, gatt app.GATT, batteries hidbattery.Provider, drivers app.Drivers) *app.Service {
-	ports := app.Ports{Radio: radio, GATT: gatt, Drivers: drivers}
-	if batteries != nil {
-		ports.Batteries = hidbattery.Source{Provider: batteries}
-	}
+func newService(radio app.Radio, gatt app.GATT, batteries app.BatterySource, drivers app.Drivers) *app.Service {
+	ports := app.Ports{Radio: radio, GATT: gatt, Batteries: batteries, Drivers: drivers}
 	if adapters, ok := radio.(app.AdapterControl); ok {
 		ports.Adapters = adapters
 	}
@@ -151,7 +145,7 @@ func newService(radio app.Radio, gatt app.GATT, batteries hidbattery.Provider, d
 type harness struct {
 	backend *fakeBackend
 	ble     *fakeBLE
-	hid     hidbattery.Provider
+	hid     app.BatterySource
 	stdout  bytes.Buffer
 	stderr  bytes.Buffer
 }
@@ -358,7 +352,7 @@ func TestBackendErrorsKeepTheirCategory(t *testing.T) {
 func TestListIncludesCorrelatedHIDBattery(t *testing.T) {
 	h := newHarness()
 	h.backend.known = []domain.Device{{ID: "macos:trackpad", Name: "Trackpad", Endpoints: []domain.Endpoint{{Address: "02-ab-cd-ef-01-01"}}}}
-	h.hid = fakeHID{observations: []hidbattery.Observation{{Address: "02:AB:CD:EF:01:01", Percentage: 90}}}
+	h.hid = fakeHID{readings: []domain.BatteryReading{{Address: "02:AB:CD:EF:01:01", Battery: domain.SingleBattery(90)}}}
 	if code := h.run("--json", "list"); code != 0 {
 		t.Fatalf("code=%d", code)
 	}
@@ -428,7 +422,7 @@ func waitFor(t *testing.T, out *syncBuffer, want string) {
 // sees the device through the device list, until the test ends.
 func startWatch(t *testing.T, h *harness, out *syncBuffer) {
 	t.Helper()
-	c := &cli{service: newService(h.backend, h.ble, nil, driver.Port{Manager: driver.NewAt(t.TempDir())}), render: renderer{Out: out, Err: out, Mode: JSON}, opts: options{timeout: time.Second, interval: 5 * time.Millisecond}}
+	c := &cli{service: newService(h.backend, h.ble, nil, noDrivers{}), render: renderer{Out: out, Err: out, Mode: JSON}, opts: options{timeout: time.Second, interval: 5 * time.Millisecond}}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- c.watch(app.WithReporter(ctx, c.render), []string{"Sensor", "battery"}) }()
@@ -629,3 +623,23 @@ func TestGATTDescriptorCommands(t *testing.T) {
 		t.Fatalf("a bad hex value: code=%d", code)
 	}
 }
+
+// noDrivers is a driver manager with no drivers installed.
+type noDrivers struct{}
+
+func (noDrivers) Inspect(_ context.Context, devices []domain.Device, _ string) []domain.Device {
+	return devices
+}
+func (noDrivers) Property(_ context.Context, devices []domain.Device, _, _, _ string, _ json.RawMessage) ([]domain.Device, bool, error) {
+	return devices, false, nil
+}
+func (noDrivers) Watch(context.Context, []domain.Device, string, string, func([]domain.Device) error) (bool, error) {
+	return false, nil
+}
+func (noDrivers) List() ([]domain.Driver, error)                              { return nil, nil }
+func (noDrivers) Install(context.Context, string) (domain.Driver, error)      { return domain.Driver{}, nil }
+func (noDrivers) Upgrade(context.Context, string) (domain.Driver, error)      { return domain.Driver{}, nil }
+func (noDrivers) Remove(string) error                                         { return nil }
+func (noDrivers) ExportState(string, string) error                            { return nil }
+func (noDrivers) ImportState(string, string) error                            { return nil }
+func (noDrivers) Check(context.Context, string) ([]domain.DriverCheck, error) { return nil, nil }

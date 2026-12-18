@@ -4,13 +4,13 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
+	"github.com/vladcuciureanu/betty/internal/app"
 	"github.com/vladcuciureanu/betty/internal/presentation/jsonapi"
 	"io"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/vladcuciureanu/betty/internal/backend"
 	"github.com/vladcuciureanu/betty/internal/domain"
 )
 
@@ -37,7 +37,7 @@ func startServe(t *testing.T, h *harness) *serveSession {
 }
 
 // startServeOn starts a session on a backend other than the harness's.
-func startServeOn(t *testing.T, h *harness, platform backend.Backend) *serveSession {
+func startServeOn(t *testing.T, h *harness, platform app.Radio) *serveSession {
 	t.Helper()
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()

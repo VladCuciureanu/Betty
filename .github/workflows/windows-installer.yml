@@ -5,7 +5,7 @@ on:
     paths:
       - '.github/workflows/windows-installer.yml'
       - 'cmd/bt-windows-setup/**'
-      - 'internal/l2cap/**'
+      - 'internal/infra/l2cap/**'
       - 'packaging/windows/**'
       - 'go.mod'
       - 'go.sum'
@@ -14,7 +14,7 @@ on:
     paths:
       - '.github/workflows/windows-installer.yml'
       - 'cmd/bt-windows-setup/**'
-      - 'internal/l2cap/**'
+      - 'internal/infra/l2cap/**'
       - 'packaging/windows/**'
       - 'go.mod'
       - 'go.sum'

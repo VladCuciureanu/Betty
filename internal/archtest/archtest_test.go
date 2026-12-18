@@ -63,18 +63,7 @@ var allowed = map[layer][]layer{
 }
 
 // pending lists packages not yet moved into their layer. It only shrinks.
-var pending = map[string]bool{
-	"internal/backend":     true,
-	"internal/ble":         true,
-	"internal/bluez":       true,
-	"internal/btsock":      true,
-	"internal/driver":      true,
-	"internal/hid":         true,
-	"internal/hidbattery":  true,
-	"internal/l2cap":       true,
-	"internal/rfcomm":      true,
-	"internal/sysprofiler": true,
-}
+var pending = map[string]bool{}
 
 func TestEveryPackageRespectsItsLayer(t *testing.T) {
 	root, err := filepath.Abs("../..")
