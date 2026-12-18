@@ -24,11 +24,11 @@ const (
 )
 
 type Error struct {
-	Code      ErrorCode `json:"code"`
-	Message   string    `json:"message"`
-	Retryable bool      `json:"retryable"`
-	Details   any       `json:"details,omitempty"`
-	Cause     error     `json:"-"`
+	Code      ErrorCode
+	Message   string
+	Retryable bool
+	Details   any
+	Cause     error
 }
 
 func (e *Error) Error() string { return e.Message }

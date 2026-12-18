@@ -4,140 +4,89 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"time"
 
 	"github.com/vladcuciureanu/betty/internal/domain"
-	"github.com/vladcuciureanu/betty/internal/driver"
 )
 
-// propertyResult is the JSON shape of get, set, and watch output.
-type propertyResult struct {
-	Event      string          `json:"event,omitempty"`
-	DeviceID   string          `json:"device_id"`
-	Property   string          `json:"property"`
-	Value      json.RawMessage `json:"value"`
-	Unit       string          `json:"unit,omitempty"`
-	Estimated  bool            `json:"estimated"`
-	Resolution int             `json:"resolution,omitempty"`
-	// Verified is set only by set: whether the driver read the value back
-	// from the device after writing it.
-	Verified   *bool `json:"verified,omitempty"`
-	Correlated bool  `json:"correlated,omitempty"`
-	display    string
+// PropertyValue is a property read from, or written to, one device.
+type PropertyValue struct {
+	DeviceID   string
+	DeviceName string
+	Name       string
+	domain.Property
 }
 
-func (r propertyResult) WriteHuman(w io.Writer) error {
-	text := r.display
-	if text == "" {
-		text = string(r.Value)
-	}
-	if r.Estimated && r.Resolution > 0 {
-		text += fmt.Sprintf(" (estimated, ±%d)", r.Resolution)
-	}
-	if r.Correlated {
-		text += " (from a nearby advertisement that probably belongs to this device)"
-	}
-	_, err := fmt.Fprintln(w, text)
-	return err
-}
-
-func newPropertyResult(d domain.Device, name string, p domain.Property) (propertyResult, error) {
+func newPropertyValue(d domain.Device, name string, p domain.Property) (PropertyValue, error) {
 	if len(p.Value) == 0 || !json.Valid(p.Value) {
-		return propertyResult{}, domain.NewError(domain.CodeInternal, "%s returned no valid value for %s", d.Name, name)
+		return PropertyValue{}, domain.NewError(domain.CodeInternal, "%s returned no valid value for %s", d.Name, name)
 	}
-	return propertyResult{DeviceID: d.ID, Property: name, Value: p.Value, Unit: p.Unit, Estimated: p.Estimated, Resolution: p.Resolution, Correlated: p.Correlated, display: p.Display}, nil
+	return PropertyValue{DeviceID: d.ID, DeviceName: d.Name, Name: name, Property: p}, nil
 }
 
-func (a *application) get(ctx context.Context, args []string) error {
-	if a.opts.all {
-		return a.getAll(ctx, args[0])
-	}
-	return a.withDevice(ctx, args[0], func(devices []domain.Device, d domain.Device) error {
-		result, err := a.readProperty(ctx, devices, d, args[1])
-		if err != nil {
-			return err
-		}
-		return a.render.Data(result)
-	})
+// PropertyOutcome is one device's result of GetPropertyAll: the property,
+// or the error that kept Betty from reading it.
+type PropertyOutcome struct {
+	DeviceID   string
+	DeviceName string
+	Name       string
+	// Property is set when Err is nil.
+	Property domain.Property
+	Err      *domain.Error
 }
 
-// propertyEntry is one device's result in get --all: the property, or the
-// error that kept Betty from reading it.
-type propertyEntry struct {
-	DeviceID   string          `json:"device_id"`
-	Name       string          `json:"name"`
-	Property   string          `json:"property"`
-	Value      json.RawMessage `json:"value,omitempty"`
-	Unit       string          `json:"unit,omitempty"`
-	Estimated  bool            `json:"estimated,omitempty"`
-	Resolution int             `json:"resolution,omitempty"`
-	Error      *domain.Error   `json:"error,omitempty"`
-	display    string
-}
-
-type propertyEntries []propertyEntry
-
-func (entries propertyEntries) WriteHuman(w io.Writer) error {
-	for _, entry := range entries {
-		text := entry.display
-		switch {
-		case entry.Error != nil:
-			text = "(" + entry.Error.Message + ")"
-		case text == "":
-			text = string(entry.Value)
-		}
-		if entry.Estimated && entry.Resolution > 0 {
-			text += fmt.Sprintf(" (estimated, ±%d)", entry.Resolution)
-		}
-		if _, err := fmt.Fprintf(w, "%s: %s\n", entry.Name, text); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// getAll reads name from every known device, one at a time. Each device gets
-// an equal share of the time left, so one that doesn't answer can't starve
-// the rest.
-func (a *application) getAll(ctx context.Context, name string) error {
-	devices, err := a.known(ctx)
-	if err != nil {
+// GetProperty reads property name of the device query names, asking drivers
+// first and then standard GATT services.
+func (s *Service) GetProperty(ctx context.Context, query, name string) (PropertyValue, error) {
+	var result PropertyValue
+	err := s.withDevice(ctx, query, func(devices []domain.Device, d domain.Device) error {
+		var err error
+		result, err = s.readProperty(ctx, devices, d, name)
 		return err
+	})
+	return result, err
+}
+
+// GetPropertyAll reads name from every known device, one at a time. Each
+// device gets an equal share of the time left, so one that doesn't answer
+// can't starve the rest.
+func (s *Service) GetPropertyAll(ctx context.Context, name string) ([]PropertyOutcome, error) {
+	devices, err := s.List(ctx)
+	if err != nil {
+		return nil, err
 	}
-	entries := make(propertyEntries, 0, len(devices))
+	outcomes := make([]PropertyOutcome, 0, len(devices))
 	for i, d := range devices {
 		readCtx, cancel, budget := ctx, context.CancelFunc(func() {}), time.Duration(0)
 		if deadline, ok := ctx.Deadline(); ok {
 			budget = max(time.Until(deadline)/time.Duration(len(devices)-i), time.Second)
 			readCtx, cancel = context.WithTimeout(ctx, budget)
 		}
-		result, err := a.readProperty(readCtx, devices, d, name)
+		result, err := s.readProperty(readCtx, devices, d, name)
 		cancel()
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return nil, ctx.Err()
 		}
-		entry := propertyEntry{DeviceID: d.ID, Name: d.Name, Property: name}
+		outcome := PropertyOutcome{DeviceID: d.ID, DeviceName: d.Name, Name: name}
 		if err != nil {
-			entry.Error = domain.AsError(classifyContextError(err, ctx, budget))
+			outcome.Err = domain.AsError(ClassifyContextError(err, ctx, budget))
 		} else {
-			entry.Value, entry.Unit, entry.Estimated, entry.Resolution, entry.display = result.Value, result.Unit, result.Estimated, result.Resolution, result.display
+			outcome.Property = result.Property
 		}
-		entries = append(entries, entry)
+		outcomes = append(outcomes, outcome)
 	}
-	return a.render.Data(entries)
+	return outcomes, nil
 }
 
 // readProperty reads name from d, asking drivers first and then standard
 // GATT services. It returns needsDiscovery when a scan might help.
-func (a *application) readProperty(ctx context.Context, devices []domain.Device, d domain.Device, name string) (propertyResult, error) {
+func (s *Service) readProperty(ctx context.Context, devices []domain.Device, d domain.Device, name string) (PropertyValue, error) {
 	if err := d.RequireConnection(name, "reading"); err != nil {
-		return propertyResult{}, err
+		return PropertyValue{}, err
 	}
-	var declined driver.Declined
-	if a.drivers != nil {
-		updated, _, err := a.drivers.Property(ctx, devices, "get", d.ID, name, nil)
+	var declined DriversDeclined
+	if s.ports.Drivers != nil {
+		updated, _, err := s.ports.Drivers.Property(ctx, devices, "get", d.ID, name, nil)
 		switch {
 		case errors.As(err, &declined):
 			// Every driver asked said it doesn't read this, so Betty's own
@@ -146,79 +95,82 @@ func (a *application) readProperty(ctx context.Context, devices []domain.Device,
 			// A driver may need devices that only a scan reports, such as
 			// the advertisements macOS Apple Audio battery readings come
 			// from, so a failed read is tried once more after a scan.
-			return propertyResult{}, needsDiscovery(err)
+			return PropertyValue{}, needsDiscovery(err)
 		}
 		if found, ok := domain.FindDevice(updated, d.ID); ok {
 			d = found
 		}
 	}
 	if property, ok := d.Properties[name]; ok {
-		return newPropertyResult(d, name, property)
+		return newPropertyValue(d, name, property)
 	}
 	if capability, ok := d.Capabilities[name]; ok && capability.Status != domain.StatusAvailable {
-		return propertyResult{}, domain.NewError(domain.CodeUnsupported, "%s on %s is %s: %s", name, d.Name, capability.Status, capability.Reason)
+		return PropertyValue{}, domain.NewError(domain.CodeUnsupported, "%s on %s is %s: %s", name, d.Name, capability.Status, capability.Reason)
 	}
 	switch {
 	case name == "battery":
-		return a.readGATTBattery(ctx, d)
+		return s.readGATTBattery(ctx, d)
 	case domain.DeviceInformationField(name) != "":
-		return a.readDeviceInformation(ctx, d, name)
-	case !a.hasDrivers():
-		return propertyResult{}, domain.NewError(domain.CodeDriverRequired, "no installed driver provides %q; Betty itself reads only battery and Device Information properties", name)
+		return s.readDeviceInformation(ctx, d, name)
+	case !s.hasDrivers():
+		return PropertyValue{}, domain.NewError(domain.CodeDriverRequired, "no installed driver provides %q; Betty itself reads only battery and Device Information properties", name)
 	case declined.Err != nil:
 		// The drivers' own reason, without a scan: they answered.
-		return propertyResult{}, declined.Err
+		return PropertyValue{}, declined.Err
 	default:
-		return propertyResult{}, needsDiscovery(domain.NewError(domain.CodeUnsupported, "%s does not expose %q", d.Name, name))
+		return PropertyValue{}, needsDiscovery(domain.NewError(domain.CodeUnsupported, "%s does not expose %q", d.Name, name))
 	}
 }
 
-func (a *application) readGATTBattery(ctx context.Context, d domain.Device) (propertyResult, error) {
+func (s *Service) readGATTBattery(ctx context.Context, d domain.Device) (PropertyValue, error) {
 	address, err := requireBLE(d)
 	if err != nil {
-		return propertyResult{}, err
+		return PropertyValue{}, err
 	}
-	value, err := a.ble.Read(ctx, address, "2a19")
+	value, err := s.ports.GATT.Read(ctx, address, "2a19")
 	if err != nil {
-		return propertyResult{}, err
+		return PropertyValue{}, err
 	}
 	if len(value) != 1 || value[0] > 100 {
-		return propertyResult{}, domain.NewError(domain.CodeUnsupported, "%s returned an invalid Battery Level", d.Name)
+		return PropertyValue{}, domain.NewError(domain.CodeUnsupported, "%s returned an invalid Battery Level", d.Name)
 	}
-	return newPropertyResult(d, "battery", domain.SingleBattery(int(value[0])).Property())
+	return newPropertyValue(d, "battery", domain.SingleBattery(int(value[0])).Property())
 }
 
-func (a *application) readDeviceInformation(ctx context.Context, d domain.Device, name string) (propertyResult, error) {
+func (s *Service) readDeviceInformation(ctx context.Context, d domain.Device, name string) (PropertyValue, error) {
 	address, err := requireBLE(d)
 	if err != nil {
-		return propertyResult{}, err
+		return PropertyValue{}, err
 	}
-	information, err := a.ble.DeviceInformation(ctx, address)
+	information, err := s.ports.GATT.DeviceInformation(ctx, address)
 	if err != nil {
-		return propertyResult{}, err
+		return PropertyValue{}, err
 	}
 	value, ok := information[domain.DeviceInformationField(name)]
 	if !ok {
-		return propertyResult{}, domain.NewError(domain.CodeUnsupported, "%s does not report %s", d.Name, name)
+		return PropertyValue{}, domain.NewError(domain.CodeUnsupported, "%s does not report %s", d.Name, name)
 	}
 	raw, _ := json.Marshal(value)
-	return newPropertyResult(d, name, domain.Property{Value: raw, Display: value})
+	return newPropertyValue(d, name, domain.Property{Value: raw, Display: value})
 }
 
-func (a *application) hasDrivers() bool {
-	if a.drivers == nil {
+func (s *Service) hasDrivers() bool {
+	if s.ports.Drivers == nil {
 		return false
 	}
-	items, err := a.drivers.List()
+	items, err := s.ports.Drivers.List()
 	return err == nil && len(items) > 0
 }
 
-func (a *application) set(ctx context.Context, args []string) error {
-	name, input := args[1], args[2]
-	return a.withDevice(ctx, args[0], func(devices []domain.Device, d domain.Device) error {
+// SetProperty changes property name of the device query names to input,
+// a value as text, and returns the value the driver reports afterwards.
+// Its Verified says whether the driver read it back from the device.
+func (s *Service) SetProperty(ctx context.Context, query, name, input string) (PropertyValue, error) {
+	var result PropertyValue
+	err := s.withDevice(ctx, query, func(devices []domain.Device, d domain.Device) error {
 		capability, ok := d.Capabilities[name]
 		if !ok {
-			if !a.hasDrivers() {
+			if !s.hasDrivers() {
 				return domain.NewError(domain.CodeDriverRequired, "no installed driver can set %q", name)
 			}
 			return needsDiscovery(domain.NewError(domain.CodeUnsupported, "%s does not expose %q", d.Name, name))
@@ -233,7 +185,10 @@ func (a *application) set(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		devices, handled, err := a.drivers.Property(ctx, devices, "set", d.ID, name, value)
+		if s.ports.Drivers == nil {
+			return domain.NewError(domain.CodeDriverRequired, "no installed driver can set %q", name)
+		}
+		devices, handled, err := s.ports.Drivers.Property(ctx, devices, "set", d.ID, name, value)
 		if err != nil {
 			return err
 		}
@@ -245,131 +200,13 @@ func (a *application) set(ctx context.Context, args []string) error {
 		if !ok {
 			return domain.NewError(domain.CodeUnsupported, "the driver did not verify %s after writing it", name)
 		}
-		result, err := newPropertyResult(d, name, property)
-		if err != nil {
+		if result, err = newPropertyValue(d, name, property); err != nil {
 			return err
 		}
-		result.Verified = &property.Verified
 		if !property.Verified {
-			a.render.Warn("the driver reports %s as requested, not as read back from %s", name, d.Name)
+			ReporterFrom(ctx).Warn("the driver reports %s as requested, not as read back from %s", name, d.Name)
 		}
-		return a.render.Data(result)
-	})
-}
-
-// watch prints the property once, then again whenever its value changes.
-// After the first read it reuses the resolved device, refreshed from the
-// OS's known devices, so polling does not rescan. Retryable failures are
-// reported as warnings and polling continues.
-func (a *application) watch(ctx context.Context, args []string) error {
-	query, name := args[0], args[1]
-	if handled, err := a.watchThroughDriver(ctx, query, name); handled || err != nil {
-		return err
-	}
-	var devices []domain.Device
-	var device domain.Device
-	// reachedBLE records that the device had a BLE endpoint during this watch.
-	resolved, reachedBLE := false, false
-	previous, event := "", "snapshot"
-	for {
-		readCtx, cancel := context.WithTimeout(ctx, a.opts.timeout)
-		var result propertyResult
-		var err error
-		if resolved {
-			devices, device = a.refresh(readCtx, devices, device)
-			result, err = a.readProperty(readCtx, devices, device, name)
-		} else {
-			err = a.withDevice(readCtx, query, func(all []domain.Device, d domain.Device) error {
-				if _, ok := d.BLEAddress(); ok {
-					reachedBLE = true
-				}
-				var readErr error
-				result, readErr = a.readProperty(readCtx, all, d, name)
-				if readErr == nil {
-					devices, device, resolved = all, d, true
-				}
-				return readErr
-			})
-		}
-		cancel()
-		if retry := (discoveryNeeded{}); resolved && errors.As(err, &retry) {
-			// The device needs an endpoint only a scan reports, such as after
-			// BlueZ forgot it, so resolve it again, which may scan.
-			a.render.Debugf("%s: %v; resolving it again", device.ID, retry.err)
-			resolved = false
-			continue
-		}
-		// The watch itself has no deadline, so a read that runs out of time
-		// is classified here, where its own timeout is known.
-		err = classifyContextError(err, ctx, a.opts.timeout)
-		switch {
-		case ctx.Err() != nil:
-			return nil
-		case err != nil && !domain.AsError(err).Retryable && !(reachedBLE && errors.Is(err, errNoBLEEndpoint)):
-			// A device that this watch has reached over BLE may only be
-			// missing from a scan, such as while another connection holds
-			// it and it stops advertising, so that failure is retried.
-			return err
-		case err != nil:
-			a.render.Warn("reading %s failed, retrying: %v", name, err)
-			resolved = false
-		case string(result.Value) != previous:
-			result.Event = event
-			if err := a.render.Data(result); err != nil {
-				return err
-			}
-			previous, event = string(result.Value), "changed"
-		}
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-time.After(a.opts.interval):
-		}
-	}
-}
-
-// watchThroughDriver offers the watch to the drivers, which can push each
-// change instead of being polled. handled is false when none takes it.
-func (a *application) watchThroughDriver(ctx context.Context, query, name string) (handled bool, err error) {
-	if !a.hasDrivers() {
-		return false, nil
-	}
-	resolveCtx, cancel := context.WithTimeout(ctx, a.opts.timeout)
-	var devices []domain.Device
-	var device domain.Device
-	err = a.withDevice(resolveCtx, query, func(all []domain.Device, d domain.Device) error {
-		devices, device = all, d
 		return nil
 	})
-	cancel()
-	if err != nil {
-		return false, err
-	}
-	// Polling reports the missing connection and waits for it.
-	if device.RequireConnection(name, "watching") != nil {
-		return false, nil
-	}
-	previous, event := "", "snapshot"
-	handled, err = a.drivers.Watch(ctx, devices, device.ID, name, func(updated []domain.Device) error {
-		d, ok := domain.FindDevice(updated, device.ID)
-		if !ok {
-			return nil
-		}
-		property, ok := d.Properties[name]
-		if !ok {
-			return nil
-		}
-		result, err := newPropertyResult(d, name, property)
-		if err != nil || string(result.Value) == previous {
-			return err
-		}
-		result.Event = event
-		previous, event = string(result.Value), "changed"
-		return a.render.Data(result)
-	})
-	if ctx.Err() != nil {
-		// Interrupting a watch is how it is meant to end.
-		return true, nil
-	}
-	return handled, err
+	return result, err
 }

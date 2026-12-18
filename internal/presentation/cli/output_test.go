@@ -1,4 +1,4 @@
-package output
+package cli
 
 import (
 	"bytes"
@@ -6,11 +6,12 @@ import (
 	"testing"
 
 	"github.com/vladcuciureanu/betty/internal/domain"
+	"github.com/vladcuciureanu/betty/internal/presentation/jsonapi"
 )
 
 func TestJSONEnvelope(t *testing.T) {
 	var out bytes.Buffer
-	r := Renderer{Out: &out, Err: &out, Mode: JSON}
+	r := renderer{Out: &out, Err: &out, Mode: JSON}
 	if err := r.Data(map[string]string{"value": "ok"}); err != nil {
 		t.Fatal(err)
 	}
@@ -24,18 +25,18 @@ func TestJSONEnvelope(t *testing.T) {
 }
 func TestJSONErrorEnvelope(t *testing.T) {
 	var out, stderr bytes.Buffer
-	r := Renderer{Out: &out, Err: &stderr, Mode: JSON}
+	r := renderer{Out: &out, Err: &stderr, Mode: JSON}
 	r.Failure(domain.NewError(domain.CodeNotFound, "gone"))
 	if out.Len() != 0 {
 		t.Fatalf("failure wrote stdout: %q", out.String())
 	}
 	var got struct {
-		Error domain.Error `json:"error"`
+		Error jsonapi.Error `json:"error"`
 	}
 	if err := json.Unmarshal(stderr.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Error.Code != domain.CodeNotFound {
+	if got.Error.Code != string(domain.CodeNotFound) {
 		t.Fatalf("code = %q", got.Error.Code)
 	}
 	if got.Error.Retryable {

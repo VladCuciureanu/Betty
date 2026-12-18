@@ -64,7 +64,6 @@ var allowed = map[layer][]layer{
 
 // pending lists packages not yet moved into their layer. It only shrinks.
 var pending = map[string]bool{
-	"internal/app":         true,
 	"internal/backend":     true,
 	"internal/ble":         true,
 	"internal/bluez":       true,
@@ -73,7 +72,6 @@ var pending = map[string]bool{
 	"internal/hid":         true,
 	"internal/hidbattery":  true,
 	"internal/l2cap":       true,
-	"internal/output":      true,
 	"internal/rfcomm":      true,
 	"internal/sysprofiler": true,
 }

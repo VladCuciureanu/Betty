@@ -1,13 +1,12 @@
-package app
+package cli
 
 import (
+	"github.com/vladcuciureanu/betty/internal/app"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/vladcuciureanu/betty/internal/ble"
 	"github.com/vladcuciureanu/betty/internal/domain"
-	"github.com/vladcuciureanu/betty/internal/output"
 )
 
 func TestFlagsMayAppearAnywhere(t *testing.T) {
@@ -15,7 +14,7 @@ func TestFlagsMayAppearAnywhere(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o.mode != output.JSON || !o.nonInteractive || o.timeout != 3*time.Second || !o.timeoutSet || strings.Join(args, " ") != "get kb battery" {
+	if o.mode != JSON || !o.nonInteractive || o.timeout != 3*time.Second || !o.timeoutSet || strings.Join(args, " ") != "get kb battery" {
 		t.Fatalf("o=%+v args=%v", o, args)
 	}
 }
@@ -41,7 +40,7 @@ func TestParseArgsRejectsBadFlags(t *testing.T) {
 		if domain.AsError(err).Code != domain.CodeUsage {
 			t.Fatalf("%v: err=%v", args, err)
 		}
-		if args[0] == "--json" && o.mode != output.JSON {
+		if args[0] == "--json" && o.mode != JSON {
 			t.Fatalf("%v: a usage error after --json must render as JSON", args)
 		}
 	}
@@ -64,7 +63,10 @@ func TestHelpIsNeverAnError(t *testing.T) {
 func TestUnknownCommandIsAUsageErrorWithASuggestion(t *testing.T) {
 	h := newHarness()
 	connected := false
-	code := run([]string{"lsit"}, &h.stdout, &h.stderr, "test", func(*application) { connected = true })
+	code := Main([]string{"lsit"}, nil, &h.stdout, &h.stderr, "test", func(Setup) (*app.Service, func(), error) {
+		connected = true
+		return nil, nil, nil
+	})
 	if code != exitCode(domain.NewError(domain.CodeUsage, "")) || !strings.Contains(h.stderr.String(), `did you mean "list"`) {
 		t.Fatalf("code=%d stderr=%q", code, h.stderr.String())
 	}
@@ -99,11 +101,11 @@ func TestVersion(t *testing.T) {
 
 func TestPairWaitsLongerForAPerson(t *testing.T) {
 	pair := findCommand("pair")
-	if got := (&application{opts: options{timeout: defaultTimeout}}).commandTimeout(pair); got != defaultPairTimeout {
+	if got := (&cli{opts: options{timeout: defaultTimeout}}).commandTimeout(pair); got != defaultPairTimeout {
 		t.Fatalf("pair timeout=%s", got)
 	}
 	for _, o := range []options{{timeout: 5 * time.Second, timeoutSet: true}, {timeout: defaultTimeout, nonInteractive: true}} {
-		if got := (&application{opts: o}).commandTimeout(pair); got != o.timeout {
+		if got := (&cli{opts: o}).commandTimeout(pair); got != o.timeout {
 			t.Fatalf("opts=%+v timeout=%s", o, got)
 		}
 	}
@@ -119,12 +121,5 @@ func TestAdapterFlag(t *testing.T) {
 	}
 	if _, _, err := parseArgs([]string{"list", "--adapter"}); domain.AsError(err).Code != domain.CodeUsage {
 		t.Fatalf("a missing adapter ID: %v", err)
-	}
-}
-
-func TestSelectingAnAdapterNeedsAPlatformThatHasSeveral(t *testing.T) {
-	// fakeBackend, like the macOS and Windows backends, can't select one.
-	if err := selectAdapter(&fakeBackend{}, ble.New(), "hci1"); domain.AsError(err).Code != domain.CodeUnsupported {
-		t.Fatalf("err=%v", err)
 	}
 }

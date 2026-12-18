@@ -54,6 +54,14 @@ type Provider interface {
 
 func New() Provider { return newPlatformProvider() }
 
+// Source adapts a Provider to the application's battery source.
+type Source struct{ Provider Provider }
+
+func (s Source) Batteries(ctx context.Context) ([]domain.BatteryReading, error) {
+	observations, err := s.Provider.Batteries(ctx)
+	return Readings(observations), err
+}
+
 // helperArgument, as the only argument, makes bt run as the battery helper
 // that Windows needs (see provider_windows.go).
 const helperArgument = "__hid-battery-helper"

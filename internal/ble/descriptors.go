@@ -5,13 +5,6 @@ import (
 	"strings"
 )
 
-// Descriptor is a GATT descriptor of a characteristic.
-type Descriptor struct {
-	ServiceUUID        string `json:"service_uuid"`
-	CharacteristicUUID string `json:"characteristic_uuid"`
-	UUID               string `json:"uuid"`
-}
-
 // Descriptors lists the descriptors of a characteristic, given as a UUID or
 // "service/characteristic".
 func (b *TinyGo) Descriptors(ctx context.Context, address, spec string) ([]Descriptor, error) {

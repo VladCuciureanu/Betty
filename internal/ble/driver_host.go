@@ -1,15 +1,16 @@
-package app
+package ble
 
 import (
 	"context"
 
 	protocol "github.com/vladcuciureanu/betty/driver"
-	"github.com/vladcuciureanu/betty/internal/ble"
 	"github.com/vladcuciureanu/betty/internal/driver"
 )
 
-// gattHost serves drivers' GATT host calls over Betty's BLE client.
-type gattHost struct{ ble *ble.TinyGo }
+// DriverHost serves drivers' GATT host calls over the client.
+func (b *TinyGo) DriverHost() driver.GATTHost { return gattHost{b} }
+
+type gattHost struct{ ble *TinyGo }
 
 func (h gattHost) OpenGATT(ctx context.Context, address string) (driver.GATTConnection, error) {
 	conn, err := h.ble.Open(ctx, address)
@@ -19,7 +20,7 @@ func (h gattHost) OpenGATT(ctx context.Context, address string) (driver.GATTConn
 	return gattConnection{conn}, nil
 }
 
-type gattConnection struct{ *ble.Conn }
+type gattConnection struct{ *Conn }
 
 func (c gattConnection) Services(ctx context.Context) ([]protocol.GATTService, error) {
 	services, err := c.Conn.Services(ctx)
