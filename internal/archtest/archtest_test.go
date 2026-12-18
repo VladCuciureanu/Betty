@@ -70,7 +70,7 @@ func TestEveryPackageRespectsItsLayer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	imports := packageImports(t, root)
+	imports, _ := packageImports(t, root)
 	for pkg := range pending {
 		if _, ok := imports[pkg]; !ok {
 			t.Errorf("%s no longer exists; remove it from pending", pkg)
@@ -102,11 +102,42 @@ func TestEveryPackageRespectsItsLayer(t *testing.T) {
 	}
 }
 
+// pure lists the layers that must stay free of operating systems: they may
+// import only the standard library, and not the parts of it that reach the
+// OS or bypass Go's safety.
+var pure = []layer{domainLayer, appLayer}
+
+// impure lists standard library packages pure layers must not import.
+var impure = []string{"os", "os/exec", "os/signal", "syscall", "unsafe", "net", "plugin", "C"}
+
+func TestDomainAndApplicationUseOnlyThePortableStandardLibrary(t *testing.T) {
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, external := packageImports(t, root)
+	for pkg, deps := range external {
+		from, ok := layerOf(pkg)
+		if !ok || !slices.Contains(pure, from) {
+			continue
+		}
+		for _, dep := range deps {
+			if first, _, _ := strings.Cut(dep, "/"); strings.Contains(first, ".") {
+				t.Errorf("%s (%s) imports %s, which is not the standard library", pkg, from, dep)
+			} else if slices.Contains(impure, dep) {
+				t.Errorf("%s (%s) imports %s, which reaches the operating system", pkg, from, dep)
+			}
+		}
+	}
+}
+
 // packageImports maps each package directory under root, relative to root,
-// to the module packages its non-test files import, across every platform.
-func packageImports(t *testing.T, root string) map[string][]string {
+// to the module packages its non-test files import, and to every other
+// package they import, across every platform.
+func packageImports(t *testing.T, root string) (internal, external map[string][]string) {
 	t.Helper()
 	out := map[string][]string{}
+	external = map[string][]string{}
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -138,8 +169,12 @@ func packageImports(t *testing.T, root string) map[string][]string {
 		}
 		for _, spec := range file.Imports {
 			imported, _ := strconv.Unquote(spec.Path.Value)
-			if rel, ok := strings.CutPrefix(imported, module+"/"); ok && !slices.Contains(out[dir], rel) {
-				out[dir] = append(out[dir], rel)
+			if rel, ok := strings.CutPrefix(imported, module+"/"); ok {
+				if !slices.Contains(out[dir], rel) {
+					out[dir] = append(out[dir], rel)
+				}
+			} else if !slices.Contains(external[dir], imported) {
+				external[dir] = append(external[dir], imported)
 			}
 		}
 		return nil
@@ -150,7 +185,7 @@ func packageImports(t *testing.T, root string) map[string][]string {
 	if _, err := os.Stat(filepath.Join(root, "go.mod")); err != nil {
 		t.Fatalf("%s is not the module root: %v", root, err)
 	}
-	return out
+	return out, external
 }
 
 // isIgnored reports whether a file is excluded from every build.
