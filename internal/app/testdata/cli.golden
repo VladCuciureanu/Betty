@@ -1,0 +1,540 @@
+$ bt --json version
+exit 0
+--- stdout
+{"schema_version":1,"data":{"version":"test"}}
+--- stderr
+
+$ bt --json list
+exit 0
+--- stdout
+{"schema_version":1,"data":[{"id":"os:full","name":"Full Headphones","paired":true,"connected":true,"rssi":-52,"vendor_id":76,"product_id":8228,"services":["110b","180f"],"information":{"manufacturer":"Acme"},"manufacturer_data":[{"company_id":76,"data":"0719"}],"service_data":[{"uuid":"fe2c","data":"00"}],"identification":{"vendor":"Acme","family":"Headphones","model":"One","confidence":"model"},"possible_matches":["os:other"],"properties":{"battery":{"value":{"left":{"level":80},"right":{"level":70}},"unit":"%","display":"L 80% R 70%","estimated":true,"resolution":10,"correlated":true},"mode":{"value":"anc","verified":true}},"capabilities":{"battery":{"status":"available","type":"battery","readable":true},"eq":{"status":"planned","type":"string","reason":"not yet decoded"},"level":{"status":"available","type":"integer","readable":true,"writable":true,"minimum":0,"maximum":10,"step":1},"mode":{"status":"available","type":"enum","readable":true,"writable":true,"values":["anc","off"],"requires_connection":true}},"endpoints":[{"id":"AA:BB:CC:DD:EE:01","transport":"os","address":"AA:BB:CC:DD:EE:01"},{"id":"AA:BB:CC:DD:EE:01","transport":"ble","address":"AA:BB:CC:DD:EE:01"}],"last_seen_at":"2026-12-18T10:30:00Z"},{"id":"ble:AA:BB:CC:DD:EE:02","name":"Sensor","paired":false,"connected":false,"endpoints":[{"id":"AA:BB:CC:DD:EE:02","transport":"ble","address":"AA:BB:CC:DD:EE:02"}]},{"id":"os:twin-a","name":"Twin","paired":true,"connected":false,"endpoints":[{"id":"AA:BB:CC:DD:EE:03","transport":"os","address":"AA:BB:CC:DD:EE:03"}]},{"id":"os:twin-b","name":"Twin","paired":true,"connected":false,"endpoints":[{"id":"AA:BB:CC:DD:EE:04","transport":"os","address":"AA:BB:CC:DD:EE:04"}]},{"id":"os:plain","name":"Plain Speaker","paired":false,"connected":false,"properties":{"battery":{"value":{"level":55},"unit":"%","display":"55%"}},"capabilities":{"battery":{"status":"available","type":"battery","readable":true}},"endpoints":[{"id":"AA:BB:CC:DD:EE:05","transport":"os","address":"AA:BB:CC:DD:EE:05"}]}]}
+--- stderr
+
+$ bt --json scan
+exit 0
+--- stdout
+{"schema_version":1,"data":[{"id":"ble:AA:BB:CC:DD:EE:06","name":"Beacon","paired":false,"connected":false,"endpoints":[{"id":"AA:BB:CC:DD:EE:06","transport":"ble","address":"AA:BB:CC:DD:EE:06"}]},{"id":"ble:AA:BB:CC:DD:EE:07","name":"Tag","paired":false,"connected":false,"endpoints":[{"id":"AA:BB:CC:DD:EE:07","transport":"ble","address":"AA:BB:CC:DD:EE:07"}]}]}
+--- stderr
+
+$ bt --json inspect Full Headphones
+exit 0
+--- stdout
+{"schema_version":1,"data":{"id":"os:full","name":"Full Headphones","paired":true,"connected":true,"rssi":-52,"vendor_id":76,"product_id":8228,"services":["110b","180f"],"information":{"manufacturer":"Acme","model":"S1"},"manufacturer_data":[{"company_id":76,"data":"0719"}],"service_data":[{"uuid":"fe2c","data":"00"}],"identification":{"vendor":"Acme","family":"Headphones","model":"One","confidence":"model"},"possible_matches":["os:other"],"properties":{"battery":{"value":{"left":{"level":80},"right":{"level":70}},"unit":"%","display":"L 80% R 70%","estimated":true,"resolution":10,"correlated":true},"mode":{"value":"anc","verified":true}},"capabilities":{"battery":{"status":"available","type":"battery","readable":true},"eq":{"status":"planned","type":"string","reason":"not yet decoded"},"level":{"status":"available","type":"integer","readable":true,"writable":true,"minimum":0,"maximum":10,"step":1},"mode":{"status":"available","type":"enum","readable":true,"writable":true,"values":["anc","off"],"requires_connection":true}},"endpoints":[{"id":"AA:BB:CC:DD:EE:01","transport":"os","address":"AA:BB:CC:DD:EE:01"},{"id":"AA:BB:CC:DD:EE:01","transport":"ble","address":"AA:BB:CC:DD:EE:01"}],"last_seen_at":"2026-12-18T10:30:00Z"}}
+--- stderr
+
+$ bt --json inspect Sensor
+exit 0
+--- stdout
+{"schema_version":1,"data":{"id":"ble:AA:BB:CC:DD:EE:02","name":"Sensor","paired":false,"connected":false,"information":{"manufacturer":"Acme","model":"S1"},"endpoints":[{"id":"AA:BB:CC:DD:EE:02","transport":"ble","address":"AA:BB:CC:DD:EE:02"}]}}
+--- stderr
+
+$ bt --json inspect Twin
+exit 4
+--- stdout
+--- stderr
+{"schema_version":1,"error":{"code":"device_ambiguous","message":"2 devices match \"Twin\"; use a device ID or address","retryable":false,"details":{"query":"Twin","matches":[{"id":"os:twin-a","name":"Twin","paired":true,"connected":false},{"id":"os:twin-b","name":"Twin","paired":true,"connected":false}]}}}
+
+$ bt --json inspect nothing
+exit 3
+--- stdout
+--- stderr
+{"schema_version":1,"error":{"code":"device_not_found","message":"no device matches \"nothing\"","retryable":false}}
+
+$ bt --json get Full Headphones battery
+exit 0
+--- stdout
+{"schema_version":1,"data":{"device_id":"os:full","property":"battery","value":{"left":{"level":80},"right":{"level":70}},"unit":"%","estimated":true,"resolution":10,"correlated":true}}
+--- stderr
+
+$ bt --json get Full Headphones mode
+exit 0
+--- stdout
+{"schema_version":1,"data":{"device_id":"os:full","property":"mode","value":"anc","estimated":false}}
+--- stderr
+
+$ bt --json get Sensor battery
+exit 0
+--- stdout
+{"schema_version":1,"data":{"device_id":"ble:AA:BB:CC:DD:EE:02","property":"battery","value":{"level":64},"unit":"%","estimated":false}}
+--- stderr
+
+$ bt --json get Sensor model
+exit 0
+--- stdout
+{"schema_version":1,"data":{"device_id":"ble:AA:BB:CC:DD:EE:02","property":"model","value":"S1","estimated":false}}
+--- stderr
+
+$ bt --json get Plain Speaker battery
+exit 0
+--- stdout
+{"schema_version":1,"data":{"device_id":"os:plain","property":"battery","value":{"level":55},"unit":"%","estimated":false}}
+--- stderr
+
+$ bt --json get --all battery
+exit 0
+--- stdout
+{"schema_version":1,"data":[{"device_id":"os:full","name":"Full Headphones","property":"battery","value":{"left":{"level":80},"right":{"level":70}},"unit":"%","estimated":true,"resolution":10},{"device_id":"ble:AA:BB:CC:DD:EE:02","name":"Sensor","property":"battery","value":{"level":64},"unit":"%"},{"device_id":"os:twin-a","name":"Twin","property":"battery","error":{"code":"unsupported","message":"Twin has no discoverable BLE endpoint; GATT needs one","retryable":false}},{"device_id":"os:twin-b","name":"Twin","property":"battery","error":{"code":"unsupported","message":"Twin has no discoverable BLE endpoint; GATT needs one","retryable":false}},{"device_id":"os:plain","name":"Plain Speaker","property":"battery","value":{"level":55},"unit":"%"}]}
+--- stderr
+
+$ bt --json get Sensor volume
+exit 5
+--- stdout
+--- stderr
+{"schema_version":1,"error":{"code":"driver_required","message":"no installed driver provides \"volume\"; Betty itself reads only battery and Device Information properties","retryable":false}}
+
+$ bt --json set Full Headphones mode loud
+exit 2
+--- stdout
+--- stderr
+{"schema_version":1,"error":{"code":"usage","message":"invalid mode value \"loud\"; accepted values: anc, off","retryable":false}}
+
+$ bt --json set Sensor mode anc
+exit 5
+--- stdout
+--- stderr
+{"schema_version":1,"error":{"code":"driver_required","message":"no installed driver can set \"mode\"","retryable":false}}
+
+$ bt --json pair Plain Speaker
+exit 0
+--- stdout
+{"schema_version":1,"data":{"device_id":"os:plain","name":"Plain Speaker","action":"pair","changed":true,"paired":true,"connected":false}}
+--- stderr
+
+$ bt --json pair Sensor
+exit 0
+--- stdout
+{"schema_version":1,"data":{"device_id":"ble:AA:BB:CC:DD:EE:02","name":"Sensor","action":"pair","changed":true,"paired":true,"connected":false}}
+--- stderr
+
+$ bt --json connect Full Headphones
+exit 0
+--- stdout
+{"schema_version":1,"data":{"device_id":"os:full","name":"Full Headphones","action":"connect","changed":false,"paired":true,"connected":true}}
+--- stderr
+
+$ bt --json connect Twin
+exit 4
+--- stdout
+--- stderr
+{"schema_version":1,"error":{"code":"device_ambiguous","message":"2 devices match \"Twin\"; use a device ID or address","retryable":false,"details":{"query":"Twin","matches":[{"id":"os:twin-a","name":"Twin","paired":true,"connected":false},{"id":"os:twin-b","name":"Twin","paired":true,"connected":false}]}}}
+
+$ bt --json disconnect Full Headphones
+exit 0
+--- stdout
+{"schema_version":1,"data":{"device_id":"os:full","name":"Full Headphones","action":"disconnect","changed":true,"paired":true,"connected":false}}
+--- stderr
+
+$ bt --json unpair Plain Speaker
+exit 0
+--- stdout
+{"schema_version":1,"data":{"device_id":"os:plain","name":"Plain Speaker","action":"unpair","changed":false,"paired":false,"connected":false}}
+--- stderr
+
+$ bt --json capabilities
+exit 0
+--- stdout
+{"schema_version":1,"data":{"scan":"","pair":"","unpair":"","connect":"","disconnect":"","gatt":""}}
+--- stderr
+
+$ bt --json adapter
+exit 0
+--- stdout
+{"schema_version":1,"data":[{"id":"hci0","name":"laptop","address":"00:11:22:33:44:55","powered":true,"discoverable":false,"pairable":true,"default":true}]}
+--- stderr
+
+$ bt --json adapter name desk
+exit 0
+--- stdout
+{"schema_version":1,"data":{"id":"hci0","name":"desk","address":"00:11:22:33:44:55","powered":true,"discoverable":false,"pairable":true,"default":true}}
+--- stderr
+
+$ bt --json adapter power maybe
+exit 2
+--- stdout
+--- stderr
+{"schema_version":1,"error":{"code":"usage","message":"bt adapter power takes on or off, not \"maybe\"","retryable":false}}
+
+$ bt --json gatt Sensor services
+exit 0
+--- stdout
+{"schema_version":1,"data":[]}
+--- stderr
+
+$ bt --json gatt Sensor characteristics
+exit 0
+--- stdout
+{"schema_version":1,"data":[]}
+--- stderr
+
+$ bt --json gatt Sensor read 2a19
+exit 0
+--- stdout
+{"schema_version":1,"data":{"device_id":"ble:AA:BB:CC:DD:EE:02","characteristic":"2a19","value":"40"}}
+--- stderr
+
+$ bt --json gatt Sensor write 2a19 0x0102 --without-response
+exit 0
+--- stdout
+{"schema_version":1,"data":{"device_id":"ble:AA:BB:CC:DD:EE:02","characteristic":"2a19","bytes":2,"with_response":false}}
+--- stderr
+
+$ bt --json gatt Sensor write 2a19 0102
+exit 0
+--- stdout
+{"schema_version":1,"data":{"device_id":"ble:AA:BB:CC:DD:EE:02","characteristic":"2a19","bytes":2,"with_response":true}}
+--- stderr
+
+$ bt --json gatt Sensor mtu
+exit 0
+--- stdout
+{"schema_version":1,"data":{"device_id":"ble:AA:BB:CC:DD:EE:02","mtu":247}}
+--- stderr
+
+$ bt --json gatt Sensor descriptors 2a37
+exit 0
+--- stdout
+{"schema_version":1,"data":[{"service_uuid":"","characteristic_uuid":"2a37","uuid":"00002902-0000-1000-8000-00805f9b34fb"}]}
+--- stderr
+
+$ bt --json gatt Sensor read-descriptor 2a37 2902
+exit 0
+--- stdout
+{"schema_version":1,"data":{"device_id":"ble:AA:BB:CC:DD:EE:02","characteristic":"2a37","descriptor":"2902","value":"0100"}}
+--- stderr
+
+$ bt --json gatt Sensor write-descriptor 2a37 2902 0100
+exit 0
+--- stdout
+{"schema_version":1,"data":{"device_id":"ble:AA:BB:CC:DD:EE:02","characteristic":"2a37","descriptor":"2902","bytes":2,"with_response":true}}
+--- stderr
+
+$ bt --json gatt Plain Speaker mtu
+exit 5
+--- stdout
+--- stderr
+{"schema_version":1,"error":{"code":"unsupported","message":"Plain Speaker has no discoverable BLE endpoint; GATT needs one","retryable":false}}
+
+$ bt --json gatt Sensor fly
+exit 2
+--- stdout
+--- stderr
+{"schema_version":1,"error":{"code":"usage","message":"unknown gatt operation \"fly\"; use services, characteristics, read, write, watch, mtu, descriptors, read-descriptor, or write-descriptor","retryable":false}}
+
+$ bt --json driver list
+exit 5
+--- stdout
+--- stderr
+{"schema_version":1,"error":{"code":"unsupported","message":"optional drivers are unavailable","retryable":false}}
+
+$ bt --json lsit
+exit 2
+--- stdout
+--- stderr
+{"schema_version":1,"error":{"code":"usage","message":"unknown command \"lsit\"; did you mean \"list\"? Run bt help for all commands","retryable":false}}
+
+$ bt --json get --interval 1s Sensor battery
+exit 2
+--- stdout
+--- stderr
+{"schema_version":1,"error":{"code":"usage","message":"--interval applies only to watch","retryable":false}}
+
+$ bt version
+exit 0
+--- stdout
+bt test
+--- stderr
+
+$ bt list
+exit 0
+--- stdout
+Full Headphones  connected  -52 dBm
+  os:full
+Plain Speaker
+  os:plain
+Sensor
+  ble:AA:BB:CC:DD:EE:02
+Twin  paired
+  os:twin-a
+Twin  paired
+  os:twin-b
+--- stderr
+
+$ bt scan
+exit 0
+--- stdout
+Beacon
+  ble:AA:BB:CC:DD:EE:06
+Tag
+  ble:AA:BB:CC:DD:EE:07
+--- stderr
+
+$ bt inspect Full Headphones
+exit 0
+--- stdout
+Full Headphones
+id          os:full
+paired      true
+connected   true
+address     AA:BB:CC:DD:EE:01 (os)
+address     AA:BB:CC:DD:EE:01 (ble)
+rssi        -52 dBm
+identified  Acme One (model)
+services
+  110b
+  180f
+manufacturerAcme
+model       S1
+battery     L 80% R 70%
+mode        "anc"
+capabilities
+  battery            available
+  eq                 planned
+  level              available
+  mode               available (anc, off), needs a connection
+--- stderr
+
+$ bt inspect Sensor
+exit 0
+--- stdout
+Sensor
+id          ble:AA:BB:CC:DD:EE:02
+paired      false
+connected   false
+address     AA:BB:CC:DD:EE:02 (ble)
+manufacturerAcme
+model       S1
+--- stderr
+
+$ bt inspect Twin
+exit 4
+--- stdout
+--- stderr
+bt: 2 devices match "Twin"; use a device ID or address
+matching devices:
+  os:twin-a                    Twin  paired
+  os:twin-b                    Twin  paired
+
+$ bt inspect nothing
+exit 3
+--- stdout
+--- stderr
+bt: no device matches "nothing"
+
+$ bt get Full Headphones battery
+exit 0
+--- stdout
+L 80% R 70% (estimated, ±10) (from a nearby advertisement that probably belongs to this device)
+--- stderr
+
+$ bt get Full Headphones mode
+exit 0
+--- stdout
+"anc"
+--- stderr
+
+$ bt get Sensor battery
+exit 0
+--- stdout
+64%
+--- stderr
+
+$ bt get Sensor model
+exit 0
+--- stdout
+S1
+--- stderr
+
+$ bt get Plain Speaker battery
+exit 0
+--- stdout
+55%
+--- stderr
+
+$ bt get --all battery
+exit 0
+--- stdout
+Full Headphones: L 80% R 70% (estimated, ±10)
+Sensor: 64%
+Twin: (Twin has no discoverable BLE endpoint; GATT needs one)
+Twin: (Twin has no discoverable BLE endpoint; GATT needs one)
+Plain Speaker: 55%
+--- stderr
+
+$ bt get Sensor volume
+exit 5
+--- stdout
+--- stderr
+bt: no installed driver provides "volume"; Betty itself reads only battery and Device Information properties
+
+$ bt set Full Headphones mode loud
+exit 2
+--- stdout
+--- stderr
+bt: invalid mode value "loud"; accepted values: anc, off
+
+$ bt set Sensor mode anc
+exit 5
+--- stdout
+--- stderr
+bt: no installed driver can set "mode"
+
+$ bt pair Plain Speaker
+exit 0
+--- stdout
+Paired Plain Speaker
+--- stderr
+
+$ bt pair Sensor
+exit 0
+--- stdout
+Paired Sensor
+--- stderr
+
+$ bt connect Full Headphones
+exit 0
+--- stdout
+Full Headphones was already connected
+--- stderr
+
+$ bt connect Twin
+exit 4
+--- stdout
+--- stderr
+bt: 2 devices match "Twin"; use a device ID or address
+matching devices:
+  os:twin-a                    Twin  paired
+  os:twin-b                    Twin  paired
+
+$ bt disconnect Full Headphones
+exit 0
+--- stdout
+Disconnected Full Headphones
+--- stderr
+
+$ bt unpair Plain Speaker
+exit 0
+--- stdout
+Plain Speaker was already unpaired
+--- stderr
+
+$ bt capabilities
+exit 0
+--- stdout
+{
+  "scan": "",
+  "pair": "",
+  "unpair": "",
+  "connect": "",
+  "disconnect": "",
+  "gatt": ""
+}
+--- stderr
+
+$ bt adapter
+exit 0
+--- stdout
+hci0  "laptop"  00:11:22:33:44:55  powered  not discoverable  pairable  (default)
+--- stderr
+
+$ bt adapter name desk
+exit 0
+--- stdout
+hci0  "desk"  00:11:22:33:44:55  powered  not discoverable  pairable  (default)
+--- stderr
+
+$ bt adapter power maybe
+exit 2
+--- stdout
+--- stderr
+bt: bt adapter power takes on or off, not "maybe"
+
+$ bt gatt Sensor services
+exit 0
+--- stdout
+[]
+--- stderr
+
+$ bt gatt Sensor characteristics
+exit 0
+--- stdout
+[]
+--- stderr
+
+$ bt gatt Sensor read 2a19
+exit 0
+--- stdout
+40
+--- stderr
+
+$ bt gatt Sensor write 2a19 0x0102 --without-response
+exit 0
+--- stdout
+Wrote 2 bytes to 2a19 (without response)
+--- stderr
+
+$ bt gatt Sensor write 2a19 0102
+exit 0
+--- stdout
+Wrote 2 bytes to 2a19 (with response)
+--- stderr
+
+$ bt gatt Sensor mtu
+exit 0
+--- stdout
+ATT MTU 247 (244-byte values per write without response)
+--- stderr
+
+$ bt gatt Sensor descriptors 2a37
+exit 0
+--- stdout
+[
+  {
+    "service_uuid": "",
+    "characteristic_uuid": "2a37",
+    "uuid": "00002902-0000-1000-8000-00805f9b34fb"
+  }
+]
+--- stderr
+
+$ bt gatt Sensor read-descriptor 2a37 2902
+exit 0
+--- stdout
+0100
+--- stderr
+
+$ bt gatt Sensor write-descriptor 2a37 2902 0100
+exit 0
+--- stdout
+Wrote 2 bytes to 2a37 (with response)
+--- stderr
+
+$ bt gatt Plain Speaker mtu
+exit 5
+--- stdout
+--- stderr
+bt: Plain Speaker has no discoverable BLE endpoint; GATT needs one
+
+$ bt gatt Sensor fly
+exit 2
+--- stdout
+--- stderr
+bt: unknown gatt operation "fly"; use services, characteristics, read, write, watch, mtu, descriptors, read-descriptor, or write-descriptor
+
+$ bt driver list
+exit 5
+--- stdout
+--- stderr
+bt: optional drivers are unavailable
+
+$ bt lsit
+exit 2
+--- stdout
+--- stderr
+bt: unknown command "lsit"; did you mean "list"? Run bt help for all commands
+
+$ bt get --interval 1s Sensor battery
+exit 2
+--- stdout
+--- stderr
+bt: --interval applies only to watch
+
