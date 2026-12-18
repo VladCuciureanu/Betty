@@ -56,7 +56,7 @@ type controller struct {
 // open opens a connected device's gamepad collection and reports false when
 // it isn't a known PlayStation controller.
 func open(host *protocol.Session, device protocol.Device) (*controller, bool, error) {
-	if !device.Connected {
+	if !device.Connected || !mayBePlayStation(device) {
 		return nil, false, nil
 	}
 	collection, err := host.OpenHID(device.ID, usagePageGenericDesktop, usageGamepad)
@@ -72,6 +72,24 @@ func open(host *protocol.Session, device protocol.Device) (*controller, bool, er
 }
 
 func (c *controller) close() { c.host.CloseHID(c.handle) }
+
+// mayBePlayStation rules out, without opening anything, a device whose IDs
+// or name say it is another controller. Other controllers, such as Xbox
+// ones, also call themselves "Wireless Controller".
+func mayBePlayStation(device protocol.Device) bool {
+	if device.VendorID != nil {
+		_, known := controllers[deref(device.ProductID)]
+		return *device.VendorID == sonyVendorID && known
+	}
+	return !strings.Contains(strings.ToLower(device.Name), "xbox")
+}
+
+func deref(p *uint16) uint16 {
+	if p == nil {
+		return 0
+	}
+	return *p
+}
 
 // battery reads the next report and decodes its battery. It reports false
 // when the controller sends only the basic report.
@@ -106,8 +124,12 @@ func identification(model string, confidence string) *protocol.Identification {
 	return &protocol.Identification{Vendor: "Sony", Family: "PlayStation controller", Model: model, Confidence: confidence}
 }
 
-var batteryCapability = map[string]protocol.Capability{
-	protocol.PropertyBattery: {Status: protocol.StatusAvailable, Kind: protocol.KindBattery, Readable: true, RequiresConnection: true},
+// batteryCapability is a fresh map for each enrichment, so that no caller
+// can change another's.
+func batteryCapability() map[string]protocol.Capability {
+	return map[string]protocol.Capability{
+		protocol.PropertyBattery: {Status: protocol.StatusAvailable, Kind: protocol.KindBattery, Readable: true, RequiresConnection: true},
+	}
 }
 
 func batteryProperty(battery protocol.BatteryComponent) protocol.Property {
@@ -129,11 +151,11 @@ func inspect(host *protocol.Session, request protocol.InspectRequest) (map[strin
 		c, ok, err := open(host, device)
 		if err != nil || !ok {
 			if !device.Connected && strings.Contains(device.Name, "DualSense") {
-				enrichments[device.ID] = protocol.Enrichment{Identification: identification("DualSense", protocol.ConfidenceName), Capabilities: batteryCapability}
+				enrichments[device.ID] = protocol.Enrichment{Identification: identification("DualSense", protocol.ConfidenceName), Capabilities: batteryCapability()}
 			}
 			continue
 		}
-		enrichment := protocol.Enrichment{Identification: identification(c.model, protocol.ConfidenceModel), Capabilities: batteryCapability}
+		enrichment := protocol.Enrichment{Identification: identification(c.model, protocol.ConfidenceModel), Capabilities: batteryCapability()}
 		if battery, ok, err := c.battery(); err == nil && ok {
 			enrichment.Properties = map[string]protocol.Property{protocol.PropertyBattery: batteryProperty(battery)}
 		}
@@ -160,7 +182,7 @@ func get(host *protocol.Session, request protocol.PropertyRequest) (*protocol.En
 		return nil, nil
 	}
 	defer c.close()
-	enrichment := &protocol.Enrichment{Identification: identification(c.model, protocol.ConfidenceModel), Capabilities: batteryCapability}
+	enrichment := &protocol.Enrichment{Identification: identification(c.model, protocol.ConfidenceModel), Capabilities: batteryCapability()}
 	battery, ok, err := c.battery()
 	if err != nil && !isTimeout(err) {
 		return nil, protocol.Wrap(err, protocol.CodeBluetoothUnavailable)

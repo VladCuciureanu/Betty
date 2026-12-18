@@ -227,6 +227,7 @@
         "device_disconnected",
         "driver_required",
         "timeout",
+        "canceled",
         "internal"
       ],
       "type": "string"

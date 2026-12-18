@@ -39,7 +39,7 @@ func get(host *protocol.Session, request protocol.PropertyRequest) (*protocol.En
 	case "battery":
 		return getBattery(host, request)
 	case "noise_control":
-		if aapUnavailable(host) == "" && appleAudioControlValidationEnabled() {
+		if aapUnavailable(host) == "" && validateControls {
 			return controlProperty(host, request, false)
 		}
 	}
@@ -47,7 +47,7 @@ func get(host *protocol.Session, request protocol.PropertyRequest) (*protocol.En
 }
 
 func set(host *protocol.Session, request protocol.PropertyRequest) (*protocol.Enrichment, error) {
-	if request.Property == "noise_control" && aapUnavailable(host) == "" && appleAudioControlValidationEnabled() {
+	if request.Property == "noise_control" && aapUnavailable(host) == "" && validateControls {
 		return controlProperty(host, request, true)
 	}
 	return nil, nil
@@ -59,10 +59,6 @@ func set(host *protocol.Session, request protocol.PropertyRequest) (*protocol.En
 func aapUnavailable(host *protocol.Session) string {
 	reason, _ := host.Unavailable(protocol.PermissionL2CAP, airPodsPSM)
 	return reason
-}
-
-func appleAudioControlValidationEnabled() bool {
-	return os.Getenv("BETTY_VALIDATE_APPLE_AUDIO_CONTROLS") == "1"
 }
 
 func controlProperty(host *protocol.Session, request protocol.PropertyRequest, write bool) (*protocol.Enrichment, error) {
@@ -282,9 +278,6 @@ func appleAudioCapabilities(profile appleAudioProfile, unavailable string) map[s
 		}
 		capabilities["noise_control"] = capability
 	}
-	if profile.HeartRate {
-		capabilities["heart_rate"] = protocol.Capability{Status: protocol.StatusPlanned, Kind: protocol.KindNumber, Readable: true, Reason: "Powerbeats Pro 2 exposes the standard BLE Heart Rate Service only while fitness-equipment pairing mode is active"}
-	}
 	return capabilities
 }
 
@@ -348,14 +341,13 @@ func batteryDisplay(ad appleAudioAdvertisement) string {
 }
 
 type appleAudioProfile struct {
-	Name      string
-	Vendor    string
-	Family    string
-	Dual      bool
-	Case      bool
-	ANC       bool
-	Adaptive  bool
-	HeartRate bool
+	Name     string
+	Vendor   string
+	Family   string
+	Dual     bool
+	Case     bool
+	ANC      bool
+	Adaptive bool
 }
 
 func airPods(name string, dual, caseBattery, anc, adaptive bool) appleAudioProfile {
@@ -380,11 +372,7 @@ var appleAudioModels = map[uint16]appleAudioProfile{
 	0x2420: airPods("AirPods Pro (2nd generation, USB-C)", true, true, true, true),
 	0x2720: airPods("AirPods Pro (3rd generation)", true, true, true, true),
 	0x0b20: beats("Powerbeats Pro", true, true, false),
-	0x1d20: func() appleAudioProfile {
-		p := beats("Powerbeats Pro 2", true, true, true)
-		p.HeartRate = true
-		return p
-	}(),
+	0x1d20: beats("Powerbeats Pro 2", true, true, true),
 	0x0320: beats("Powerbeats 3", false, false, false),
 	0x0d20: beats("Powerbeats 4", false, false, false),
 	0x1220: beats("Beats Fit Pro", true, true, true),
@@ -445,7 +433,7 @@ func passiveBattery(ad appleAudioAdvertisement) protocol.BatteryValue {
 func connectedAppleAudioCapabilities(device protocol.Device, ads []appleAudioAdvertisement, unavailable string) map[string]protocol.Capability {
 	profile, _ := connectedAppleAudioProfile(device, ads)
 	capabilities := appleAudioCapabilities(profile, unavailable)
-	if capability, ok := capabilities["noise_control"]; ok && unavailable == "" && appleAudioControlValidationEnabled() && device.Connected {
+	if capability, ok := capabilities["noise_control"]; ok && unavailable == "" && validateControls && device.Connected {
 		capability.Status = protocol.StatusAvailable
 		capability.Reason = ""
 		capabilities["noise_control"] = capability

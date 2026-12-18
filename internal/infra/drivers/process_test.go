@@ -417,3 +417,22 @@ func TestDriversWithoutWatchLeaveItToPolling(t *testing.T) {
 		t.Fatalf("handled=%t err=%v", handled, err)
 	}
 }
+
+func TestASilentWatchPassesToTheNextDriver(t *testing.T) {
+	m := newTestManager(t)
+	m.inspectTimeout = 300 * time.Millisecond
+	silent := protocol.Manifest{ID: "example/a-silent", Name: "Silent", Version: "1"}
+	pusher := protocol.Manifest{ID: "example/b-pusher", Name: "Pusher", Version: "1"}
+	installTestDriver(t, m.root, silent)
+	installTestDriver(t, m.root, pusher)
+	t.Setenv(testDriverEnv, silent.ID+"=hang,"+pusher.ID+"=pusher")
+	start := time.Now()
+	var levels []string
+	handled, err := m.Watch(context.Background(), []domain.Device{{ID: "device"}}, "device", "level", func(devices []domain.Device) error {
+		levels = append(levels, devices[0].Properties["level"].Value.String())
+		return nil
+	})
+	if err != nil || !handled || strings.Join(levels, ",") != "1,2" || time.Since(start) > 5*time.Second {
+		t.Fatalf("handled=%t levels=%v err=%v after %s", handled, levels, err, time.Since(start))
+	}
+}

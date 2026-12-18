@@ -14,8 +14,8 @@ import (
 )
 
 func (b *linuxBackend) Adapters(ctx context.Context) ([]domain.Adapter, error) {
-	if b.initErr != nil {
-		return nil, translateDBus(b.initErr)
+	if err := b.busError(); err != nil {
+		return nil, err
 	}
 	objects, err := b.objects(ctx)
 	if err != nil {
@@ -65,8 +65,8 @@ func adapterFromProperties(objectPath dbus.ObjectPath, props map[string]dbus.Var
 }
 
 func (b *linuxBackend) SetAdapter(ctx context.Context, change domain.AdapterChange) (domain.Adapter, error) {
-	if b.initErr != nil {
-		return domain.Adapter{}, translateDBus(b.initErr)
+	if err := b.busError(); err != nil {
+		return domain.Adapter{}, err
 	}
 	objectPath, err := b.adapter(ctx)
 	if err != nil {

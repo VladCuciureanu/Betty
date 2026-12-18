@@ -26,6 +26,7 @@ func inspectDevices(t *testing.T, purpose string, devices ...protocol.Device) ma
 }
 
 func TestInspectRecognizesAndCorrelatesUniqueAirPods(t *testing.T) {
+	withValidation(t, false)
 	devices := []protocol.Device{{ID: "classic", Name: "AirPods Pro", Connected: true}, {ID: "ble", Name: "uuid", ManufacturerData: []protocol.ManufacturerData{{CompanyID: 0x004c, Data: "07190124202b998f110004446263ff09d489000000061e82f24d93"}}}}
 	enrichments := inspectDevices(t, protocol.PurposeScan, devices...)
 	classic := enrichments["classic"]
@@ -71,9 +72,6 @@ func TestInspectRecognizesPowerbeatsPro2(t *testing.T) {
 	if advertisement.Identification == nil || advertisement.Identification.Vendor != "Beats" || advertisement.Identification.Family != "Beats" || advertisement.Identification.Model != "Powerbeats Pro 2" {
 		t.Fatalf("identification=%#v", advertisement.Identification)
 	}
-	if _, ok := advertisement.Capabilities["heart_rate"]; !ok {
-		t.Fatalf("capabilities=%#v", advertisement.Capabilities)
-	}
 	if got := advertisement.Properties["battery"].Display; got != "left ~90% · right ~90% · case —" {
 		t.Fatalf("battery=%q", got)
 	}
@@ -103,7 +101,8 @@ func TestSingleBeatsBatteryUsesTheSingleBatteryShape(t *testing.T) {
 
 func TestPowerbeatsPro2NameSelectsMostSpecificCapabilities(t *testing.T) {
 	capabilities := connectedAppleAudioCapabilities(protocol.Device{Name: "Powerbeats Pro 2"}, nil, "")
-	if _, ok := capabilities["heart_rate"]; !ok {
+	// Powerbeats Pro 2, unlike Powerbeats Pro, has noise control.
+	if _, ok := capabilities["noise_control"]; !ok {
 		t.Fatalf("capabilities=%#v", capabilities)
 	}
 }
@@ -412,7 +411,7 @@ func (b *fakeBetty) hostCall(call protocol.Message) (any, string) {
 }
 
 func TestAppleAudioDriverServesOverProtocol(t *testing.T) {
-	t.Setenv("BETTY_VALIDATE_APPLE_AUDIO_CONTROLS", "")
+	withValidation(t, false)
 	host, child := net.Pipe()
 	done := make(chan error, 1)
 	go func() {
@@ -481,7 +480,7 @@ func TestAppleAudioDriverServesOverProtocol(t *testing.T) {
 }
 
 func TestNoiseControlWriteWaitsForTheRequestedMode(t *testing.T) {
-	t.Setenv("BETTY_VALIDATE_APPLE_AUDIO_CONTROLS", "1")
+	withValidation(t, true)
 	host, child := net.Pipe()
 	done := make(chan error, 1)
 	go func() {
@@ -517,7 +516,7 @@ func TestAMissingEarbudIsNotReportedAsASingleBattery(t *testing.T) {
 }
 
 func TestWithoutAAPNoiseControlIsUnsupportedAndBatteryComesFromAdvertisements(t *testing.T) {
-	t.Setenv("BETTY_VALIDATE_APPLE_AUDIO_CONTROLS", "1")
+	withValidation(t, true)
 	host, child := net.Pipe()
 	done := make(chan error, 1)
 	go func() {

@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"os"
+	"time"
 
 	"github.com/vladcuciureanu/betty/internal/app"
 	"github.com/vladcuciureanu/betty/internal/domain"
@@ -37,9 +38,15 @@ func connect(setup cli.Setup) (*app.Service, func(), error) {
 			return nil, nil, err
 		}
 	}
+	l2capHost, rfcommHost := l2cap.New(), rfcomm.New()
+	if setup.Adapter != "" {
+		if err := bindChannels(radio, setup.Adapter, l2capHost, rfcommHost); err != nil {
+			return nil, nil, err
+		}
+	}
 	manager := drivers.New()
-	manager.SetHost(l2cap.New())
-	manager.SetRFCOMMHost(rfcomm.New())
+	manager.SetHost(l2capHost)
+	manager.SetRFCOMMHost(rfcommHost)
 	manager.SetGATTHost(client.DriverHost())
 	manager.SetHIDHost(hid.New())
 	// One process per driver serves the whole command.
@@ -68,6 +75,35 @@ func connect(setup cli.Setup) (*app.Service, func(), error) {
 
 // selectAdapter points the backend and the BLE client at the adapter id.
 // Only Linux has more than one adapter to choose from.
+// bindChannels makes the driver channel hosts that can choose an adapter
+// leave from the one with id, as the radio and BLE do.
+func bindChannels(radio platform.Backend, id string, hosts ...any) error {
+	control, ok := radio.(app.AdapterControl)
+	if !ok {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	adapters, err := control.Adapters(ctx)
+	if err != nil {
+		return err
+	}
+	for _, adapter := range adapters {
+		if adapter.ID != id || adapter.Address == "" {
+			continue
+		}
+		for _, host := range hosts {
+			if binder, ok := host.(interface{ UseAdapter(string) error }); ok {
+				if err := binder.UseAdapter(adapter.Address); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	return domain.NewError(domain.CodeNotFound, "adapter %q has no address", id)
+}
+
 func selectAdapter(radio platform.Backend, client *ble.TinyGo, id string) error {
 	selector, ok := radio.(platform.AdapterSelector)
 	if !ok {

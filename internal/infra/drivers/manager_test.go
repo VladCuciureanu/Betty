@@ -238,7 +238,7 @@ func TestPublicErrorCodesMatchDomainCodes(t *testing.T) {
 			t.Fatalf("public code %q maps to %q", code, got)
 		}
 	}
-	if len(protocol.ErrorCodes) != 12 {
+	if len(protocol.ErrorCodes) != 13 {
 		t.Fatalf("public error codes changed; update driverErrorCode and docs/DRIVER_PROTOCOL.md")
 	}
 }
@@ -307,5 +307,34 @@ func TestImportStateRejectsOversizedFiles(t *testing.T) {
 	}
 	if err := m.ImportState(id, source); err == nil || !strings.Contains(err.Error(), "exceeds 1 MiB") {
 		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestStateFileMistakesAreUsageErrors(t *testing.T) {
+	m := NewAt(t.TempDir())
+	id := "official/test"
+	dir := filepath.Join(m.root, safeID(id))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest, _ := json.Marshal(protocol.Manifest{Protocol: protocol.Version, ID: id})
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), manifest, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	existing := filepath.Join(t.TempDir(), "state.json")
+	if err := os.WriteFile(existing, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(t.TempDir(), "missing.json")
+	for name, err := range map[string]error{"export over a file": m.ExportState(id, existing), "import a missing file": m.ImportState(id, missing)} {
+		if e := domain.AsError(err); e == nil || e.Code != domain.CodeUsage {
+			t.Errorf("%s: err=%v", name, err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "storage.json"), []byte("not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.readStorage(id); err == nil || !strings.Contains(err.Error(), "corrupt") {
+		t.Errorf("corrupt storage: err=%v", err)
 	}
 }

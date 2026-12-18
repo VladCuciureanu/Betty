@@ -14,6 +14,9 @@ type WatchOptions struct {
 	Interval time.Duration
 	// ReadTimeout bounds each read, as a command's timeout bounds it.
 	ReadTimeout time.Duration
+	// Exclusive, when set, is held around each polled read, so the read
+	// takes its turn with other work on the device.
+	Exclusive func(context.Context) (release func(), err error)
 }
 
 // PropertyEvent is a property a watch reports: "snapshot" first, then
@@ -44,10 +47,17 @@ func (s *Service) WatchProperty(ctx context.Context, query, name string, options
 		readCtx, cancel := context.WithTimeout(ctx, options.ReadTimeout)
 		var result PropertyValue
 		var err error
-		if resolved {
+		var release func()
+		if options.Exclusive != nil {
+			release, err = options.Exclusive(readCtx)
+		}
+		switch {
+		case err != nil:
+			// Waiting for the device used up the read's time.
+		case resolved:
 			devices, device = s.refresh(readCtx, devices, device)
 			result, err = s.readProperty(readCtx, devices, device, name)
-		} else {
+		default:
 			err = s.withDevice(readCtx, query, func(all []domain.Device, d domain.Device) error {
 				if _, ok := d.BLEAddress(); ok {
 					reachedBLE = true
@@ -59,6 +69,9 @@ func (s *Service) WatchProperty(ctx context.Context, query, name string, options
 				}
 				return readErr
 			})
+		}
+		if release != nil {
+			release()
 		}
 		cancel()
 		if retry := (discoveryNeeded{}); resolved && errors.As(err, &retry) {
@@ -112,7 +125,8 @@ func (s *Service) watchThroughDriver(ctx context.Context, query, name string, op
 	})
 	cancel()
 	if err != nil {
-		return false, err
+		// Polling retries and reports a device it cannot find yet.
+		return false, nil
 	}
 	// Polling reports the missing connection and waits for it.
 	if device.RequireConnection(name, "watching") != nil {

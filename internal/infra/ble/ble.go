@@ -210,47 +210,48 @@ func (b *TinyGo) connect(ctx context.Context, address string) (bluetooth.Device,
 }
 
 func (b *TinyGo) Services(ctx context.Context, address string) ([]Service, error) {
-	d, err := b.connect(ctx, address)
+	services, err := b.discover(ctx, address)
 	if err != nil {
 		return nil, err
 	}
-	defer d.Disconnect()
-	services, err := d.DiscoverServices(nil)
-	if err != nil {
-		return nil, translate("service discovery", err, domain.CodeInternal)
-	}
 	out := make([]Service, 0, len(services))
 	for _, s := range services {
-		out = append(out, Service{UUID: s.UUID().String()})
+		out = append(out, Service{UUID: s.UUID})
 	}
 	return out, nil
 }
 
+// Characteristics lists the characteristics of serviceUUID, or of every
+// service when it is "".
 func (b *TinyGo) Characteristics(ctx context.Context, address, serviceUUID string) ([]Characteristic, error) {
 	filter, err := uuidFilter(serviceUUID)
 	if err != nil {
 		return nil, err
 	}
-	d, err := b.connect(ctx, address)
+	services, err := b.discover(ctx, address)
 	if err != nil {
 		return nil, err
 	}
-	defer d.Disconnect()
-	services, err := d.DiscoverServices(filter)
-	if err != nil {
-		return nil, translate("service discovery", err, domain.CodeInternal)
-	}
 	var out []Characteristic
 	for _, s := range services {
-		chars, e := s.DiscoverCharacteristics(nil)
-		if e != nil {
-			return nil, translate("characteristic discovery", e, domain.CodeInternal)
+		if len(filter) == 1 && !strings.EqualFold(s.UUID, filter[0].String()) {
+			continue
 		}
-		for _, c := range chars {
-			out = append(out, Characteristic{ServiceUUID: s.UUID().String(), UUID: c.UUID().String()})
+		for _, c := range s.Characteristics {
+			out = append(out, Characteristic{ServiceUUID: s.UUID, UUID: c})
 		}
 	}
 	return out, nil
+}
+
+// discover connects to address and returns its services, within ctx.
+func (b *TinyGo) discover(ctx context.Context, address string) ([]GATTService, error) {
+	conn, err := b.Open(ctx, address)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	return conn.Services(ctx)
 }
 
 // splitCharacteristic splits "service/characteristic" into its UUIDs. A bare
@@ -379,31 +380,31 @@ func (b *TinyGo) ReadService(ctx context.Context, address, service string) (map[
 	if err != nil {
 		return nil, domain.NewError(domain.CodeUsage, "invalid service UUID %q", service)
 	}
-	d, err := b.connect(ctx, address)
+	conn, err := b.Open(ctx, address)
 	if err != nil {
 		return nil, err
 	}
-	defer d.Disconnect()
-	services, err := d.DiscoverServices([]bluetooth.UUID{serviceUUID})
-	if err != nil || len(services) == 0 {
-		return nil, translate("service discovery", err, domain.CodeInternal)
-	}
-	chars, err := services[0].DiscoverCharacteristics(nil)
+	defer conn.Close()
+	services, err := conn.Services(ctx)
 	if err != nil {
-		return nil, translate("characteristic discovery", err, domain.CodeInternal)
+		return nil, err
 	}
 	out := map[string][]byte{}
-	for _, c := range chars {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		buf := make([]byte, 512)
-		n, readErr := c.Read(buf)
-		if readErr != nil {
+	for _, s := range services {
+		if !strings.EqualFold(s.UUID, serviceUUID.String()) {
 			continue
 		}
-		out[strings.ToLower(shortUUID(c.UUID().String()))] = buf[:n]
+		for _, characteristic := range s.Characteristics {
+			value, err := conn.Read(ctx, s.UUID, characteristic)
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if err == nil {
+				out[strings.ToLower(shortUUID(characteristic))] = value
+			}
+		}
 	}
+	// A device without the service reports nothing from it.
 	return out, nil
 }
 

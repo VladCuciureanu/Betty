@@ -248,8 +248,8 @@ func (b *linuxBackend) adapter(ctx context.Context) (dbus.ObjectPath, error) {
 	return "", domain.NewError(domain.CodeUnavailable, "no BlueZ Bluetooth adapter found")
 }
 func (b *linuxBackend) objects(ctx context.Context) (map[dbus.ObjectPath]map[string]map[string]dbus.Variant, error) {
-	if b.initErr != nil {
-		return nil, domain.NewError(domain.CodeUnavailable, "cannot connect to system D-Bus: %v", b.initErr)
+	if err := b.busError(); err != nil {
+		return nil, err
 	}
 	var out map[dbus.ObjectPath]map[string]map[string]dbus.Variant
 	err := b.conn.Object(bluezService, "/").CallWithContext(ctx, "org.freedesktop.DBus.ObjectManager.GetManagedObjects", 0).Store(&out)
@@ -299,4 +299,13 @@ func dbusName(err error) string {
 		return pointer.Name
 	}
 	return ""
+}
+
+// busError reports a system D-Bus that could not be reached when the backend
+// started, or nil.
+func (b *linuxBackend) busError() error {
+	if b.initErr == nil {
+		return nil
+	}
+	return domain.NewError(domain.CodeUnavailable, "cannot connect to system D-Bus: %v", b.initErr)
 }

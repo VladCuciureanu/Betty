@@ -687,3 +687,11 @@ func TestDriverUpgradeReportsTheNewVersionOrHowToInstall(t *testing.T) {
 		t.Fatalf("err=%v", err)
 	}
 }
+
+func TestDriverUpgradeReadsWellForPeople(t *testing.T) {
+	var out bytes.Buffer
+	c := &cli{service: newService(&fakeBackend{}, &fakeBLE{}, nil, fakeRegistry{installed: "acme/buds"}), render: renderer{Out: &out, Err: &out, Mode: Human}, opts: options{timeout: time.Second}}
+	if err := c.driverCommand(context.Background(), []string{"upgrade", "acme/buds"}); err != nil || !strings.HasPrefix(out.String(), "Upgraded driver acme/buds\nacme/buds 2  (acme/buds)\n") {
+		t.Fatalf("err=%v out=%q", err, out.String())
+	}
+}

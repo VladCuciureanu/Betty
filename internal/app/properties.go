@@ -63,16 +63,25 @@ func (s *Service) GetPropertyAll(ctx context.Context, name string) ([]PropertyOu
 		}
 		result, err := s.readProperty(readCtx, devices, d, name)
 		cancel()
-		if ctx.Err() != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
 			return nil, ctx.Err()
 		}
 		outcome := PropertyOutcome{DeviceID: d.ID, DeviceName: d.Name, Name: name}
 		if err != nil {
-			outcome.Err = domain.AsError(ClassifyContextError(err, ctx, budget))
+			outcome.Err = domain.AsError(ClassifyContextError(err, context.WithoutCancel(ctx), budget))
 		} else {
 			outcome.Property = result.Property
 		}
 		outcomes = append(outcomes, outcome)
+		if ctx.Err() != nil {
+			// The command's time ran out: keep what was read, and report
+			// the devices left unread as timed out.
+			for _, rest := range devices[i+1:] {
+				timedOut := domain.NewError(domain.CodeTimeout, "no time was left to read %s", name)
+				outcomes = append(outcomes, PropertyOutcome{DeviceID: rest.ID, DeviceName: rest.Name, Name: name, Err: timedOut})
+			}
+			break
+		}
 	}
 	return outcomes, nil
 }
