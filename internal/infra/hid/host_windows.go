@@ -5,15 +5,14 @@ package hid
 import (
 	"context"
 	"errors"
-	"strconv"
 	"strings"
-	"sync"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 
 	protocol "github.com/vladcuciureanu/betty/driver"
 	"github.com/vladcuciureanu/betty/internal/domain"
+	"github.com/vladcuciureanu/betty/internal/infra/handles"
 )
 
 // ioctlHIDGetFeature is IOCTL_HID_GET_FEATURE.
@@ -25,9 +24,7 @@ const ioctlHIDGetFeature = 0x000b0192
 // a process exit while one is pending, so a device that doesn't answer
 // holds the call, and bt, for about five seconds.
 type Host struct {
-	mu      sync.Mutex
-	handles map[string]*openCollection
-	next    int
+	open *handles.Registry[*openCollection]
 }
 
 type openCollection struct {
@@ -36,7 +33,7 @@ type openCollection struct {
 	featureLength int
 }
 
-func New() *Host { return &Host{handles: map[string]*openCollection{}} }
+func New() *Host { return &Host{open: handles.New[*openCollection]("HID handle", "hid-")} }
 
 func (h *Host) OpenHID(_ context.Context, address string, usagePage, usage uint16) (protocol.HIDCollection, error) {
 	want := strings.ToLower(strings.NewReplacer(":", "", "-", "").Replace(address))
@@ -64,12 +61,7 @@ func (h *Host) OpenHID(_ context.Context, address string, usagePage, usage uint1
 			windows.CloseHandle(handle)
 			continue
 		}
-		h.mu.Lock()
-		h.next++
-		id := "hid-" + strconv.Itoa(h.next)
-		h.handles[id] = open
-		h.mu.Unlock()
-		return protocol.HIDCollection{HandleID: id, VendorID: vendor, ProductID: product}, nil
+		return protocol.HIDCollection{HandleID: h.open.Add(open), VendorID: vendor, ProductID: product}, nil
 	}
 	if denied {
 		return protocol.HIDCollection{}, domain.NewError(domain.CodePermission, "Windows keeps this device's HID collection to itself")
@@ -96,64 +88,53 @@ func describe(handle windows.Handle, usagePage, usage uint16) (*openCollection, 
 	return &openCollection{handle: handle, inputLength: int(caps.InputReportByteLength), featureLength: int(caps.FeatureReportByteLength)}, attributes.VendorID, attributes.ProductID, true
 }
 
-func (h *Host) collection(id string) (*openCollection, error) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	open, ok := h.handles[id]
-	if !ok {
-		return nil, domain.NewError(domain.CodeNotFound, "HID handle %q is not open", id)
-	}
-	return open, nil
-}
-
 func (h *Host) ReadHID(ctx context.Context, id string) ([]byte, error) {
-	open, err := h.collection(id)
-	if err != nil {
-		return nil, err
-	}
-	if open.inputLength == 0 {
-		return nil, domain.NewError(domain.CodeUnsupported, "the HID collection has no input reports")
-	}
-	report := make([]byte, open.inputLength)
-	n, err := overlapped(ctx, open.handle, func(o *windows.Overlapped) error {
-		var n uint32
-		return windows.ReadFile(open.handle, report, &n, o)
+	var report []byte
+	err := h.open.Use(id, func(open *openCollection) error {
+		if open.inputLength == 0 {
+			return domain.NewError(domain.CodeUnsupported, "the HID collection has no input reports")
+		}
+		buffer := make([]byte, open.inputLength)
+		n, err := overlapped(ctx, open.handle, func(o *windows.Overlapped) error {
+			var n uint32
+			return windows.ReadFile(open.handle, buffer, &n, o)
+		})
+		report = buffer[:n]
+		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	return report[:n], nil
+	return report, nil
 }
 
 func (h *Host) GetHIDFeature(ctx context.Context, id string, reportID uint8) ([]byte, error) {
-	open, err := h.collection(id)
-	if err != nil {
-		return nil, err
-	}
-	if open.featureLength == 0 {
-		return nil, domain.NewError(domain.CodeUnsupported, "the HID collection has no feature reports")
-	}
-	report := make([]byte, open.featureLength)
-	report[0] = reportID
-	n, err := overlapped(ctx, open.handle, func(o *windows.Overlapped) error {
-		var n uint32
-		return windows.DeviceIoControl(open.handle, ioctlHIDGetFeature, nil, 0, &report[0], uint32(len(report)), &n, o)
+	var report []byte
+	err := h.open.Use(id, func(open *openCollection) error {
+		if open.featureLength == 0 {
+			return domain.NewError(domain.CodeUnsupported, "the HID collection has no feature reports")
+		}
+		buffer := make([]byte, open.featureLength)
+		buffer[0] = reportID
+		n, err := overlapped(ctx, open.handle, func(o *windows.Overlapped) error {
+			var n uint32
+			return windows.DeviceIoControl(open.handle, ioctlHIDGetFeature, nil, 0, &buffer[0], uint32(len(buffer)), &n, o)
+		})
+		report = buffer[:n]
+		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	return report[:n], nil
+	return report, nil
 }
 
+// CloseHID cancels a read still waiting on the collection and closes it
+// once that read has returned.
 func (h *Host) CloseHID(_ context.Context, id string) error {
-	h.mu.Lock()
-	open, ok := h.handles[id]
-	delete(h.handles, id)
-	h.mu.Unlock()
-	if !ok {
-		return domain.NewError(domain.CodeNotFound, "HID handle %q is not open", id)
-	}
-	return windows.CloseHandle(open.handle)
+	return h.open.Close(id, func(open *openCollection) { _ = windows.CancelIoEx(open.handle, nil) }, func(open *openCollection) error {
+		return windows.CloseHandle(open.handle)
+	})
 }
 
 // overlapped starts an operation on an overlapped handle and waits for it

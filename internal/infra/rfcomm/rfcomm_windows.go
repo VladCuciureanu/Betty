@@ -7,7 +7,6 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,6 +17,7 @@ import (
 	"github.com/vladcuciureanu/betty/internal/domain"
 	"github.com/vladcuciureanu/betty/internal/infra/btsock"
 	"github.com/vladcuciureanu/betty/internal/infra/drivers"
+	"github.com/vladcuciureanu/betty/internal/infra/handles"
 )
 
 const (
@@ -91,22 +91,20 @@ type windowsChannel struct {
 	socket  uintptr
 	readMu  sync.Mutex
 	writeMu sync.Mutex
-	// closed tells waiting reads and writes to stop, so Close can take both
-	// locks before it frees the socket handle.
+	// closed tells waiting reads and writes to stop, so Close can free the
+	// socket handle once they return.
 	closed atomic.Bool
 }
 
 type windowsHost struct {
-	mu       sync.Mutex
-	channels map[string]*windowsChannel
-	next     atomic.Uint64
+	channels *handles.Registry[*windowsChannel]
 }
 
 // New returns this platform's RFCOMM host. local is the address of the adapter
 // channels leave from, or "" to let the OS choose; platforms with one
 // adapter ignore it.
 func New(string) (drivers.RFCOMMHost, error) {
-	return &windowsHost{channels: map[string]*windowsChannel{}}, nil
+	return &windowsHost{channels: handles.New[*windowsChannel]("RFCOMM channel", "rfcomm-windows-")}, nil
 }
 
 func (h *windowsHost) OpenRFCOMM(ctx context.Context, deviceID, serviceUUID string) (string, error) {
@@ -149,22 +147,23 @@ func (h *windowsHost) OpenRFCOMM(ctx context.Context, deviceID, serviceUUID stri
 			return "", err
 		}
 	}
-	id := "rfcomm-windows-" + strconv.FormatUint(h.next.Add(1), 10)
-	h.mu.Lock()
-	h.channels[id] = &windowsChannel{socket: socket}
-	h.mu.Unlock()
 	ok = true
-	return id, nil
+	return h.channels.Add(&windowsChannel{socket: socket}), nil
 }
 
 func (h *windowsHost) ReadRFCOMM(ctx context.Context, channelID string, max int) ([]byte, error) {
 	if max <= 0 {
 		return nil, domain.NewError(domain.CodeUsage, "RFCOMM read size must be positive")
 	}
-	channel, err := h.channel(channelID)
-	if err != nil {
-		return nil, err
-	}
+	var data []byte
+	err := h.channels.Use(channelID, func(channel *windowsChannel) (err error) {
+		data, err = read(ctx, channel, max)
+		return err
+	})
+	return data, err
+}
+
+func read(ctx context.Context, channel *windowsChannel, max int) ([]byte, error) {
 	channel.readMu.Lock()
 	defer channel.readMu.Unlock()
 	buffer := make([]byte, max)
@@ -186,10 +185,15 @@ func (h *windowsHost) ReadRFCOMM(ctx context.Context, channelID string, max int)
 }
 
 func (h *windowsHost) WriteRFCOMM(ctx context.Context, channelID string, data []byte) (int, error) {
-	channel, err := h.channel(channelID)
-	if err != nil {
-		return 0, err
-	}
+	written := 0
+	err := h.channels.Use(channelID, func(channel *windowsChannel) (err error) {
+		written, err = write(ctx, channel, data)
+		return err
+	})
+	return written, err
+}
+
+func write(ctx context.Context, channel *windowsChannel, data []byte) (int, error) {
 	channel.writeMu.Lock()
 	defer channel.writeMu.Unlock()
 	written := 0
@@ -210,37 +214,15 @@ func (h *windowsHost) WriteRFCOMM(ctx context.Context, channelID string, data []
 }
 
 func (h *windowsHost) CloseRFCOMM(_ context.Context, channelID string) error {
-	h.mu.Lock()
-	channel, ok := h.channels[channelID]
-	if ok {
-		delete(h.channels, channelID)
-	}
-	h.mu.Unlock()
-	if !ok {
-		return domain.NewError(domain.CodeNotFound, "RFCOMM channel %q is not open", channelID)
-	}
-	// Waiting reads and writes notice within one poll interval; the handle
-	// is freed only once neither can still use it.
-	channel.closed.Store(true)
-	channel.readMu.Lock()
-	defer channel.readMu.Unlock()
-	channel.writeMu.Lock()
-	defer channel.writeMu.Unlock()
-	result, _, callErr := wsaCloseSocket.Call(channel.socket)
-	if failed(result) {
-		return winsockError("close RFCOMM channel", callErr)
-	}
-	return nil
-}
-
-func (h *windowsHost) channel(id string) (*windowsChannel, error) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	channel, ok := h.channels[id]
-	if !ok {
-		return nil, domain.NewError(domain.CodeNotFound, "RFCOMM channel %q is not open", id)
-	}
-	return channel, nil
+	// Waiting reads and writes notice closed within one poll interval; the
+	// registry frees the handle only once neither can still use it.
+	return h.channels.Close(channelID, func(channel *windowsChannel) { channel.closed.Store(true) }, func(channel *windowsChannel) error {
+		result, _, callErr := wsaCloseSocket.Call(channel.socket)
+		if failed(result) {
+			return winsockError("close RFCOMM channel", callErr)
+		}
+		return nil
+	})
 }
 
 // failed reports whether a Winsock function that returns int returned

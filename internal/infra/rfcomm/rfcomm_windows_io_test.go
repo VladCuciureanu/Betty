@@ -47,11 +47,7 @@ func loopbackChannel(t *testing.T, h *windowsHost) (string, net.Conn) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { peer.Close() })
-	id := "test-channel"
-	h.mu.Lock()
-	h.channels[id] = &windowsChannel{socket: socket}
-	h.mu.Unlock()
-	return id, peer
+	return h.channels.Add(&windowsChannel{socket: socket}), peer
 }
 
 func TestAReadTimeoutLeavesTheChannelUsable(t *testing.T) {
