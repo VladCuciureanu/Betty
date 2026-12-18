@@ -651,3 +651,39 @@ func (noDrivers) SetProperty(_ context.Context, devices []domain.Device, _, _ st
 func (noDrivers) Watch(context.Context, []domain.Device, string, string, func([]domain.Device) error) (bool, error) {
 	return false, nil
 }
+
+// fakeRegistry is a driver registry whose upgrades succeed for installed
+// drivers and report everything else as not installed.
+type fakeRegistry struct {
+	noDrivers
+	installed string
+}
+
+func (fakeRegistry) List() ([]domain.Driver, error) { return nil, nil }
+func (r fakeRegistry) Install(_ context.Context, source string) (domain.Driver, error) {
+	return domain.Driver{Protocol: 1, ID: source, Name: source, Version: "1"}, nil
+}
+func (r fakeRegistry) Upgrade(_ context.Context, source string) (domain.Driver, error) {
+	if source != r.installed {
+		return domain.Driver{}, domain.NewError(domain.CodeNotFound, "driver %s is not installed", source)
+	}
+	return domain.Driver{Protocol: 1, ID: source, Name: source, Version: "2"}, nil
+}
+func (fakeRegistry) Remove(string) error              { return nil }
+func (fakeRegistry) ExportState(string, string) error { return nil }
+func (fakeRegistry) ImportState(string, string) error { return nil }
+func (fakeRegistry) Check(context.Context, string) ([]domain.DriverCheck, error) {
+	return nil, nil
+}
+
+func TestDriverUpgradeReportsTheNewVersionOrHowToInstall(t *testing.T) {
+	var out bytes.Buffer
+	c := &cli{service: newService(&fakeBackend{}, &fakeBLE{}, nil, fakeRegistry{installed: "acme/buds"}), render: renderer{Out: &out, Err: &out, Mode: JSON}, opts: options{timeout: time.Second}}
+	if err := c.driverCommand(context.Background(), []string{"upgrade", "acme/buds"}); err != nil || !strings.Contains(out.String(), `"version":"2"`) {
+		t.Fatalf("err=%v out=%s", err, out.String())
+	}
+	err := c.driverCommand(context.Background(), []string{"upgrade", "acme/other"})
+	if e := domain.AsError(err); e == nil || e.Code != domain.CodeNotFound || !strings.HasSuffix(e.Message, "; use bt driver install") {
+		t.Fatalf("err=%v", err)
+	}
+}

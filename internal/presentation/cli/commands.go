@@ -231,8 +231,8 @@ func (c *cli) driverCommand(ctx context.Context, args []string) error {
 			install = s.UpgradeDriver
 		}
 		driver, err := install(ctx, args[1])
-		if args[0] == "upgrade" && domain.AsError(err).Code == domain.CodeNotFound {
-			hinted := *domain.AsError(err)
+		if e := domain.AsError(err); args[0] == "upgrade" && e != nil && e.Code == domain.CodeNotFound {
+			hinted := *e
 			hinted.Message += "; use bt driver install"
 			return &hinted
 		}
