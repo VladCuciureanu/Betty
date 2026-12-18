@@ -3,12 +3,14 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os/signal"
 	"syscall"
 	"time"
 
 	"github.com/vladcuciureanu/betty/internal/app"
+	"github.com/vladcuciureanu/betty/internal/presentation/input"
 	"github.com/vladcuciureanu/betty/internal/presentation/jsonapi"
 	"github.com/vladcuciureanu/betty/internal/presentation/serve"
 )
@@ -40,9 +42,18 @@ type cli struct {
 
 // Main runs bt with args and returns the process exit status. connect is
 // called only once a command that needs the platform is about to run.
-func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, version string, connect Connect) int {
+func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, version string, connect Connect) (code int) {
 	opts, rest, err := parseArgs(args)
 	c := &cli{opts: opts, stdin: stdin, render: renderer{Out: stdout, Err: stderr, Mode: opts.mode, Verbose: opts.verbose}}
+	// A bug reports an internal error and exits 1, rather than crashing with
+	// Go's exit status 2, which scripts would read as a usage error.
+	defer func() {
+		if r := recover(); r != nil {
+			err := app.Recovered(r)
+			c.render.Debugf("%v", errors.Unwrap(err))
+			code = c.fail(err)
+		}
+	}()
 	if err != nil {
 		return c.fail(err)
 	}
@@ -120,10 +131,13 @@ func (c *cli) commandTimeout(command *command) time.Duration {
 // fail renders err, if any, and returns the exit status for it.
 func (c *cli) fail(err error) int {
 	if err != nil {
-		c.render.Failure(err)
+		c.render.Failure(input.WithDeadlineHint(err, timeoutHint))
 	}
 	return exitCode(err)
 }
+
+// timeoutHint tells people how to give a command longer.
+const timeoutHint = "use --timeout to allow longer"
 
 func streamsAlways([]string) bool { return true }
 

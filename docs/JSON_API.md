@@ -37,7 +37,8 @@ Clients should ignore fields they don't recognize.
 Codes: `usage`, `device_not_found`, `device_ambiguous`, `unsupported`,
 `driver_required`, `permission_denied`, `bluetooth_unavailable`,
 `device_disconnected`, `authentication_failed`, `interaction_required`,
-`timeout`, `canceled`, and `internal`.
+`timeout`, `canceled`, and `internal`. `internal` means a bug in Betty, never
+a problem with the device or the system; please report it.
 
 ## Warnings and diagnostics
 

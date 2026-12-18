@@ -176,8 +176,8 @@ func (s *Service) discover(ctx context.Context, base []domain.Device, limit time
 	scanCtx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	osResult, bleResult := make(chan result, 1), make(chan result, 1)
-	go func() { d, err := s.ports.Radio.Scan(scanCtx); osResult <- result{d, err} }()
-	go func() { d, err := s.ports.GATT.Scan(scanCtx); bleResult <- result{d, err} }()
+	go func() { d, err := guardScan(scanCtx, s.ports.Radio.Scan); osResult <- result{d, err} }()
+	go func() { d, err := guardScan(scanCtx, s.ports.GATT.Scan); bleResult <- result{d, err} }()
 	// Some platform scans, such as a Windows inquiry, ignore scanCtx and
 	// overrun it. Wait for them only while the request itself lasts, and hold
 	// the scan slot until both have really finished, so the next scan never
@@ -253,4 +253,15 @@ func nonNil[T any](items []T) []T {
 		return []T{}
 	}
 	return items
+}
+
+// guardScan runs scan in its own goroutine's safety net: a panic there
+// would otherwise end the process, since nothing up the stack can recover it.
+func guardScan(ctx context.Context, scan func(context.Context) ([]domain.Device, error)) (devices []domain.Device, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			devices, err = nil, Recovered(r)
+		}
+	}()
+	return scan(ctx)
 }
