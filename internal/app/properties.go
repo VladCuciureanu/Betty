@@ -14,6 +14,7 @@ import (
 
 	protocol "github.com/vladcuciureanu/betty/driver"
 	"github.com/vladcuciureanu/betty/internal/domain"
+	"github.com/vladcuciureanu/betty/internal/driver"
 )
 
 // propertyResult is the JSON shape of get, set, and watch output.
@@ -139,9 +140,14 @@ func (a *application) readProperty(ctx context.Context, devices []domain.Device,
 	if err := requireConnection(d, name, "reading"); err != nil {
 		return propertyResult{}, err
 	}
+	var declined driver.Declined
 	if a.drivers != nil {
 		updated, _, err := a.drivers.Property(ctx, devices, "get", d.ID, name, nil)
-		if err != nil {
+		switch {
+		case errors.As(err, &declined):
+			// Every driver asked said it doesn't read this, so Betty's own
+			// sources below decide.
+		case err != nil:
 			// A driver may need devices that only a scan reports, such as
 			// the advertisements macOS Apple Audio battery readings come
 			// from, so a failed read is tried once more after a scan.
@@ -164,6 +170,9 @@ func (a *application) readProperty(ctx context.Context, devices []domain.Device,
 		return a.readDeviceInformation(ctx, d, name)
 	case !a.hasDrivers():
 		return propertyResult{}, domain.NewError(domain.CodeDriverRequired, "no installed driver provides %q; Betty itself reads only battery and Device Information properties", name)
+	case declined.Err != nil:
+		// The drivers' own reason, without a scan: they answered.
+		return propertyResult{}, declined.Err
 	default:
 		return propertyResult{}, needsDiscovery(domain.NewError(domain.CodeUnsupported, "%s does not expose %q", d.Name, name))
 	}

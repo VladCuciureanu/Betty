@@ -11,6 +11,7 @@ import "C"
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"runtime/cgo"
 	"sync/atomic"
@@ -18,6 +19,7 @@ import (
 	"unsafe"
 
 	"github.com/vladcuciureanu/betty/internal/domain"
+	"github.com/vladcuciureanu/betty/internal/sysprofiler"
 )
 
 const (
@@ -84,11 +86,15 @@ func (b *darwinBackend) Scan(ctx context.Context) ([]domain.Device, error) {
 	return found.devices, nil
 }
 
-func (*darwinBackend) List(context.Context) ([]domain.Device, error) {
+func (*darwinBackend) List(ctx context.Context) ([]domain.Device, error) {
 	var count C.int
 	devices := C.betty_copy_paired_devices(&count)
 	defer C.betty_free_devices(devices, count)
-	return darwinDevices(devices, count), nil
+	out := darwinDevices(devices, count)
+	if report, err := sysprofiler.Read(ctx); err == nil {
+		addProfilerIDs(out, report)
+	}
+	return out, nil
 }
 
 func darwinDevices(devices *C.betty_device, count C.int) []domain.Device {
@@ -173,18 +179,15 @@ func darwinCall(ctx context.Context, d domain.Device, operation string, agent *p
 	case "disconnect":
 		desired = false
 	}
-	ticker := time.NewTicker(100 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		if state() == desired {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-ticker.C:
-		}
+	settle := time.Duration(0)
+	if operation == "disconnect" {
+		settle = disconnectSettle
 	}
+	err := waitForState(ctx, state, desired, settle, 100*time.Millisecond)
+	if errors.Is(err, errReverted) {
+		return domain.NewError(domain.CodeInteraction, "%s reconnected right after disconnecting, as AirPods do while worn; put it away or disconnect it from Control Center", d.Name)
+	}
+	return err
 }
 
 func darwinError(operation string, code uint32) error {

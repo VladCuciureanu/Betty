@@ -20,11 +20,15 @@ type Endpoint struct {
 }
 
 type Device struct {
-	ID               string                      `json:"id"`
-	Name             string                      `json:"name"`
-	Paired           bool                        `json:"paired"`
-	Connected        bool                        `json:"connected"`
-	RSSI             *int16                      `json:"rssi,omitempty"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Paired    bool   `json:"paired"`
+	Connected bool   `json:"connected"`
+	RSSI      *int16 `json:"rssi,omitempty"`
+	// VendorID and ProductID come from the device's Device ID record. The
+	// vendor ID may be a Bluetooth SIG company ID or a USB vendor ID.
+	VendorID         *uint16                     `json:"vendor_id,omitempty"`
+	ProductID        *uint16                     `json:"product_id,omitempty"`
 	Services         []string                    `json:"services,omitempty"`
 	Information      map[string]string           `json:"information,omitempty"`
 	ManufacturerData []ManufacturerData          `json:"manufacturer_data,omitempty"`

@@ -15,6 +15,8 @@ import (
 	"fmt"
 	"io"
 	"unsafe"
+
+	"github.com/vladcuciureanu/betty/internal/sysprofiler"
 )
 
 type platformProvider struct{}
@@ -33,6 +35,9 @@ func (platformProvider) Batteries(ctx context.Context) ([]Observation, error) {
 	var observations []Observation
 	if err := json.Unmarshal([]byte(C.GoString(value)), &observations); err != nil {
 		return nil, fmt.Errorf("decode macOS HID batteries: %w", err)
+	}
+	if report, err := sysprofiler.Read(ctx); err == nil {
+		observations = fillFromSystemProfiler(observations, report)
 	}
 	return observations, nil
 }

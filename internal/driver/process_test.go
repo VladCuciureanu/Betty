@@ -98,6 +98,11 @@ func runTestDriver(modes string) {
 		respond("not-" + request.ID)
 	case "unknown-type":
 		_ = out.Encode(protocol.Message{Protocol: protocol.Version, Type: "surprise", ID: request.ID})
+	case "declines":
+		// What the protocol lets a driver answer for a method it doesn't know.
+		_ = out.Encode(protocol.Response{Protocol: protocol.Version, Type: protocol.TypeResponse, ID: request.ID, Error: fmt.Sprintf("unsupported method %q", request.Method), ErrorCode: string(protocol.CodeUnsupported)})
+	case "fails":
+		_ = out.Encode(protocol.Response{Protocol: protocol.Version, Type: protocol.TypeResponse, ID: request.ID, Error: "link lost", ErrorCode: string(domain.CodeDisconnected)})
 	case "once":
 		respond(request.ID) // and exit, ignoring further requests
 	case "silent-exit":

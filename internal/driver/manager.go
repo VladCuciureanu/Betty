@@ -133,14 +133,23 @@ func (m *Manager) Property(ctx context.Context, devices []domain.Device, method,
 		}
 	}
 	handled := false
-	var operationErr error
+	var operationErr, declined error
 	for _, item := range installed {
 		if !matchesAny(item.Match, candidates) {
 			continue
 		}
 		response, callErr := m.call(ctx, item, protocol.Request{Protocol: protocol.Version, Type: protocol.TypeRequest, ID: "1", Method: method, DeviceID: deviceID, Property: property, Value: value, Devices: wireDevices(devices)}, 0)
 		if callErr != nil {
-			operationErr = callErr
+			// `unsupported` is how a driver declines a method it doesn't
+			// implement (DRIVER_PROTOCOL.md), so the request goes on to the
+			// next driver, as watch does, and a decline never hides a failure.
+			if domain.AsError(callErr).Code == domain.CodeUnsupported {
+				if declined == nil {
+					declined = callErr
+				}
+			} else {
+				operationErr = callErr
+			}
 			continue
 		}
 		if _, ok := response.Enrichments[deviceID]; ok {
@@ -152,8 +161,19 @@ func (m *Manager) Property(ctx context.Context, devices []domain.Device, method,
 	if !handled && operationErr != nil {
 		return devices, false, operationErr
 	}
+	if !handled && declined != nil {
+		return devices, false, Declined{Err: declined}
+	}
 	return devices, handled, nil
 }
+
+// Declined is Property's error when every driver asked answered
+// `unsupported` and none failed. Err keeps the first driver's reason, for
+// callers that have nowhere else to turn; others may try their own sources.
+type Declined struct{ Err error }
+
+func (d Declined) Error() string { return d.Err.Error() }
+func (d Declined) Unwrap() error { return d.Err }
 
 // relayWarnings passes each warning in enrichments to OnDriverWarning, in
 // device order so that output never depends on map order.
@@ -212,7 +232,7 @@ func domainCapabilities(capabilities map[string]protocol.Capability) map[string]
 func wireDevices(devices []domain.Device) []protocol.Device {
 	out := make([]protocol.Device, 0, len(devices))
 	for _, d := range devices {
-		wire := protocol.Device{ID: d.ID, Name: d.Name, Paired: d.Paired, Connected: d.Connected, RSSI: d.RSSI, Services: d.Services, PossibleMatches: d.PossibleMatches}
+		wire := protocol.Device{ID: d.ID, Name: d.Name, Paired: d.Paired, Connected: d.Connected, RSSI: d.RSSI, VendorID: d.VendorID, ProductID: d.ProductID, Services: d.Services, PossibleMatches: d.PossibleMatches}
 		for _, e := range d.Endpoints {
 			wire.Endpoints = append(wire.Endpoints, protocol.Endpoint{ID: e.ID, Transport: string(e.Transport), Address: e.Address})
 		}

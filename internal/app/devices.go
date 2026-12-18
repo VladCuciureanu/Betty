@@ -268,6 +268,9 @@ func mergeInto(d *domain.Device, candidate domain.Device) {
 	if candidate.RSSI != nil {
 		d.RSSI = candidate.RSSI
 	}
+	if d.VendorID == nil && d.ProductID == nil {
+		d.VendorID, d.ProductID = candidate.VendorID, candidate.ProductID
+	}
 	if len(candidate.ManufacturerData) > 0 {
 		d.ManufacturerData = candidate.ManufacturerData
 	}
