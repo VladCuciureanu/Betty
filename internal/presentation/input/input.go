@@ -21,7 +21,7 @@ func AdapterChange(setting, value string) (domain.AdapterChange, error) {
 			on = true
 		case "off":
 		default:
-			return change, domain.NewError(domain.CodeUsage, "bt adapter %s takes on or off, not %q", setting, value)
+			return change, domain.NewError(domain.CodeUsage, "the adapter setting %s takes on or off, not %q", setting, value)
 		}
 		if setting == "power" {
 			change.Powered = &on

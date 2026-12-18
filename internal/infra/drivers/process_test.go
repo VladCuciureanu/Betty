@@ -410,6 +410,9 @@ func TestDriversWithoutWatchLeaveItToPolling(t *testing.T) {
 	manifest := protocol.Manifest{ID: "example/plain", Name: "Plain", Version: "1"}
 	installTestDriver(t, m.root, manifest)
 	t.Setenv(testDriverEnv, manifest.ID+"=sdk")
+	m.OnDriverError = func(_ context.Context, id, during string, err error) {
+		t.Errorf("a driver that doesn't watch was reported as failing to %s: %v", during, err)
+	}
 	handled, err := m.Watch(context.Background(), []domain.Device{{ID: "device"}}, "device", "level", func([]domain.Device) error {
 		t.Fatal("a driver without Watch reported a change")
 		return nil
@@ -427,6 +430,10 @@ func TestASilentWatchPassesToTheNextDriver(t *testing.T) {
 	installTestDriver(t, m.root, silent)
 	installTestDriver(t, m.root, pusher)
 	t.Setenv(testDriverEnv, silent.ID+"=hang,"+pusher.ID+"=pusher")
+	var reported []string
+	m.OnDriverError = func(_ context.Context, id, during string, err error) {
+		reported = append(reported, id+": "+during+": "+err.Error())
+	}
 	start := time.Now()
 	var levels []string
 	handled, err := m.Watch(context.Background(), []domain.Device{{ID: "device"}}, "device", "level", func(devices []domain.Device) error {
@@ -435,6 +442,9 @@ func TestASilentWatchPassesToTheNextDriver(t *testing.T) {
 	})
 	if err != nil || !handled || strings.Join(levels, ",") != "1,2" || time.Since(start) > 5*time.Second {
 		t.Fatalf("handled=%t levels=%v err=%v after %s", handled, levels, err, time.Since(start))
+	}
+	if len(reported) != 1 || !strings.HasPrefix(reported[0], silent.ID+": watch level: ") || !strings.Contains(reported[0], "sent no event") {
+		t.Fatalf("reported=%q", reported)
 	}
 }
 

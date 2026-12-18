@@ -2,6 +2,8 @@ package app_test
 
 import (
 	"context"
+	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -425,5 +427,67 @@ func TestAWatchWithDriversWaitsForADeviceThatIsNotThereYet(t *testing.T) {
 	})
 	if err != nil || len(got) != 1 || !got[0].Value.Equal(domain.BatteryValue(domain.SingleBattery(70))) {
 		t.Fatalf("events=%+v err=%v", got, err)
+	}
+}
+
+func TestAPropertyNothingProvidesFailsWithoutAScan(t *testing.T) {
+	f := newFixture(true)
+	if _, err := f.service.GetProperty(f.ctx(t), "Buds", "typo"); code(err) != domain.CodeUnsupported {
+		t.Fatalf("get: err=%v", err)
+	}
+	if _, err := f.service.SetProperty(f.ctx(t), "Buds", "typo", "on"); code(err) != domain.CodeUnsupported {
+		t.Fatalf("set: err=%v", err)
+	}
+	if f.radio.scans != 0 {
+		t.Fatalf("scanned %d times for a property the device's driver doesn't provide", f.radio.scans)
+	}
+}
+
+func TestADriverErrorThatAScanCannotFixIsNotRetried(t *testing.T) {
+	f := newFixture(true)
+	f.drivers.getErr = domain.NewError(domain.CodePermission, "the driver may not do that")
+	_, err := f.service.GetProperty(f.ctx(t), "Buds", "noise_control")
+	if code(err) != domain.CodePermission || f.radio.scans != 0 || f.drivers.gets != 1 {
+		t.Fatalf("err=%v scans=%d gets=%d", err, f.radio.scans, f.drivers.gets)
+	}
+}
+
+func TestADeviceNoDriverClaimsIsScannedForItsAdvertisements(t *testing.T) {
+	f := newFixture(true)
+	f.drivers.owned = "someone-else"
+	_, err := f.service.GetProperty(f.ctx(t), "Buds", "noise_control")
+	if code(err) != domain.CodeUnsupported || f.radio.scans != 1 {
+		t.Fatalf("err=%v scans=%d", err, f.radio.scans)
+	}
+}
+
+func TestADeviceOnlyADriverNamesHasOneKey(t *testing.T) {
+	f := newFixture(true)
+	f.radio.devices[0].Name = "AA:BB:CC:DD:EE:01" // the OS knows it only by address
+	key := f.service.DeviceKey(f.ctx(t), "Buds")
+	if key != budsID {
+		t.Fatalf("key=%q, want the device ID %q the driver's name resolves to", key, budsID)
+	}
+	if key := f.service.DeviceKey(f.ctx(t), "nothing"); key != "nothing" {
+		t.Fatalf("unknown query key=%q", key)
+	}
+}
+
+func TestWatchingDevicesReportsThemAsListDoes(t *testing.T) {
+	f := newFixture(true)
+	ctx, cancel := context.WithCancel(f.ctx(t))
+	defer cancel()
+	stop := errors.New("stop")
+	var snapshot app.DeviceEvent
+	err := f.service.WatchDevices(ctx, time.Millisecond, func(e app.DeviceEvent) error {
+		snapshot = e
+		return stop
+	})
+	if err != stop {
+		t.Fatalf("err=%v, want emit's error to end the watch", err)
+	}
+	listed, _ := f.service.List(f.ctx(t))
+	if snapshot.Event != "snapshot" || len(snapshot.Devices) != 1 || snapshot.Devices[0].Identification == nil || !reflect.DeepEqual(snapshot.Devices, listed) {
+		t.Fatalf("snapshot=%+v\nlisted=%+v", snapshot, listed)
 	}
 }

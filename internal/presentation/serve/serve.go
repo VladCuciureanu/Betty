@@ -121,10 +121,12 @@ func Run(ctx context.Context, service *app.Service, options Options) error {
 		if len(bytes.TrimSpace(line)) > 0 {
 			var r request
 			if decodeErr := json.Unmarshal(line, &r); decodeErr != nil || r.SchemaVersion != 1 || r.Type != "request" || r.ID == "" || r.Method == "" {
-				s.write(message{Type: "response", Error: jsonapi.FromError(domain.NewError(domain.CodeUsage, "invalid request line; each line must be a JSON request with schema_version 1, type, id and method"))})
-				return nil
+				// Answer the line, with its ID when it has one, and keep
+				// serving: one bad line must not end every subscription.
+				s.write(message{Type: "response", ID: r.ID, Error: jsonapi.FromError(domain.NewError(domain.CodeUsage, "invalid request line; each line must be a JSON request with schema_version 1, type, id and method"))})
+			} else {
+				s.start(ctx, r)
 			}
-			s.start(ctx, r)
 		}
 		if errors.Is(err, io.EOF) || ctx.Err() != nil {
 			return nil
@@ -171,7 +173,7 @@ func (s *session) start(sessionCtx context.Context, r request) {
 		stop, ok := s.requests[p.Request]
 		s.mu.Unlock()
 		if !ok {
-			s.write(message{Type: "response", ID: r.ID, Error: jsonapi.FromError(domain.NewError(domain.CodeNotFound, "no running request %q", p.Request))})
+			s.write(message{Type: "response", ID: r.ID, Error: jsonapi.FromError(domain.NewError(domain.CodeUsage, "no running request %q", p.Request))})
 			return
 		}
 		stop()
@@ -446,7 +448,10 @@ func (s *session) plan(method string, p params) (call, error) {
 		switch {
 		case p.Devices:
 			return call{stream: true, run: func(ctx context.Context, c callContext) (any, error) {
-				return nil, svc.WatchDevices(ctx, c.interval, func(e app.DeviceEvent) { c.emit(jsonapi.FromDeviceEvent(e)) })
+				return nil, svc.WatchDevices(ctx, c.interval, func(e app.DeviceEvent) error {
+					c.emit(jsonapi.FromDeviceEvent(e))
+					return nil
+				})
 			}}, nil
 		case p.Device != "" && characteristic != "":
 			return call{stream: true, device: p.Device, run: func(ctx context.Context, c callContext) (any, error) {

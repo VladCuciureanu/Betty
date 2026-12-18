@@ -78,6 +78,9 @@ long long betty_l2cap_open(const char *address, unsigned short psm, int *error) 
 		IOBluetoothL2CAPChannel *channel = nil;
 		IOReturn result = [device openL2CAPChannelSync:&channel withPSM:psm delegate:record];
 		if (result != kIOReturnSuccess) {
+			// The channel may outlive this failure; it must not call back
+			// into a freed record.
+			[channel setDelegate:nil];
 			[record release];
 			*error = result;
 			return 0;
@@ -143,6 +146,14 @@ int betty_l2cap_close(long long identifier) {
 			return kIOReturnNotFound;
 		}
 		IOReturn result = [record.channel closeChannel];
+		// IOBluetooth doesn't retain its delegate, and the channel can
+		// outlive the record: detach it before the record goes, then wake
+		// any read still waiting, which no closed callback will do now.
+		[record.channel setDelegate:nil];
+		[record.condition lock];
+		record.closed = YES;
+		[record.condition broadcast];
+		[record.condition unlock];
 		[record release];
 		return (int)result;
 	}

@@ -236,9 +236,10 @@ change device state: it runs for every `bt scan`, `bt list`, and device lookup.
 ### `get`
 
 Read `property` from `device_id`. If you don't handle this device or property,
-respond with no enrichments, not an error, so another driver can try.
-Otherwise respond with an enrichment for `device_id` whose `properties`
-contains `property`.
+respond with no enrichments, not an error, so another driver can try. If no
+driver provides it, Betty reports that it is unsupported at once rather than
+scanning for the device again. Otherwise respond with an enrichment for
+`device_id` whose `properties` contains `property`.
 
 ### `set`
 

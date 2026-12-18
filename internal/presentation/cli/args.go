@@ -132,6 +132,9 @@ func flagTakesValue(name string) bool {
 
 func parsePositiveDuration(name, value string, fail func(string, ...any)) time.Duration {
 	if value == "" {
+		// Also --timeout= with nothing after it: 0 would end every command
+		// at once, and an --interval of 0 would poll without pause.
+		fail("%s requires a duration such as 10s", name)
 		return 0
 	}
 	d, err := time.ParseDuration(value)

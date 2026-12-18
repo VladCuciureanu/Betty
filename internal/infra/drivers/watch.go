@@ -30,6 +30,9 @@ func (m *Manager) Watch(ctx context.Context, devices []domain.Device, deviceID, 
 		if handled || ctx.Err() != nil {
 			return handled, err
 		}
+		if err != nil {
+			m.driverError(ctx, item.ID, "watch "+property, err)
+		}
 		// A driver that refuses or fails before its first event leaves the
 		// watch to the next driver, or to polling.
 	}

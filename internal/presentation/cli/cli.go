@@ -173,7 +173,8 @@ const gattHelp = `Subcommands:
 
 UUIDs may be 16-bit (2a19) or 128-bit. A characteristic UUID that appears in
 several services is ambiguous: name the service too, as service/characteristic.
-Writes use write-with-response unless --without-response is given.`
+Writes use write-with-response (--with-response, the default) unless
+--without-response is given.`
 
 const driverHelp = `Subcommands:
   bt driver list                          list available drivers

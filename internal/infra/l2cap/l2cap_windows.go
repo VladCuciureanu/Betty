@@ -199,30 +199,38 @@ func (h *windowsHost) ReadL2CAP(ctx context.Context, channelID string, maxBytes 
 	if err != nil {
 		return nil, err
 	}
-	timeout := uint32(5000)
-	if deadline, ok := ctx.Deadline(); ok {
-		remaining := time.Until(deadline)
-		if remaining <= 0 {
-			return nil, ctx.Err()
-		}
-		if remaining < 5*time.Second {
-			timeout = uint32(max(remaining, time.Millisecond).Milliseconds())
-		}
-	}
-	input := make([]byte, 4)
-	binary.LittleEndian.PutUint32(input, timeout)
+	// Like the other platforms, a read waits until data arrives or ctx
+	// ends. It waits in short slices so that a close, which needs the
+	// channel's lock, never waits long behind it.
 	output := make([]byte, maxBytes)
-	channel.mu.Lock()
-	n, err := ioctl(channel.handle, ioctlReceive, input, output)
-	channel.mu.Unlock()
-	if err != nil {
-		if errors.Is(err, syscall.Errno(121)) || errors.Is(err, syscall.Errno(258)) || errors.Is(err, syscall.Errno(1460)) {
-			return nil, domain.NewError(domain.CodeTimeout, "timed out waiting for Apple audio data")
+	for {
+		slice := readSlice
+		if deadline, ok := ctx.Deadline(); ok {
+			remaining := time.Until(deadline)
+			if remaining <= 0 {
+				return nil, domain.NewError(domain.CodeTimeout, "timed out waiting for Apple audio data")
+			}
+			slice = min(slice, max(remaining, time.Millisecond))
 		}
-		return nil, profileDriverError("receive Apple Audio L2CAP data", err)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		input := make([]byte, 4)
+		binary.LittleEndian.PutUint32(input, uint32(slice.Milliseconds()))
+		channel.mu.Lock()
+		n, err := ioctl(channel.handle, ioctlReceive, input, output)
+		channel.mu.Unlock()
+		if err == nil {
+			return output[:n], nil
+		}
+		if !errors.Is(err, syscall.Errno(121)) && !errors.Is(err, syscall.Errno(258)) && !errors.Is(err, syscall.Errno(1460)) {
+			return nil, profileDriverError("receive Apple Audio L2CAP data", err)
+		}
 	}
-	return output[:n], nil
 }
+
+// readSlice is the longest a read holds a channel's lock.
+const readSlice = time.Second
 
 func (h *windowsHost) WriteL2CAP(ctx context.Context, channelID string, data []byte) (int, error) {
 	if err := ctx.Err(); err != nil {

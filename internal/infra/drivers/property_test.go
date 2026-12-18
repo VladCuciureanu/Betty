@@ -38,3 +38,19 @@ func TestADriverFailureIsReportedEvenBesideADecline(t *testing.T) {
 		t.Fatalf("handled=%v err=%v, want the failing driver's device_disconnected", handled, err)
 	}
 }
+
+// A driver that matches the device but answers a read with nothing, as the
+// SDK does when Get returns no enrichment, doesn't provide the property:
+// Betty must not look for the device again with a scan.
+func TestADriverThatAnswersNothingDeclines(t *testing.T) {
+	m := newTestManager(t)
+	quiet := protocol.Manifest{ID: "example/quiet", Name: "Quiet", Version: "1"}
+	installTestDriver(t, m.root, quiet)
+	t.Setenv(testDriverEnv, quiet.ID+"=sdk")
+	devices := []domain.Device{{ID: "buds", Name: "Buds"}}
+	_, handled, err := m.Property(context.Background(), devices, protocol.MethodGet, "buds", "typo", nil)
+	var declined Declined
+	if handled || !errors.As(err, &declined) || domain.AsError(err).Code != domain.CodeUnsupported {
+		t.Fatalf("handled=%v err=%#v, want Declined", handled, err)
+	}
+}

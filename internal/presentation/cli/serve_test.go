@@ -161,21 +161,22 @@ func TestServeRunsRequestsConcurrentlyAndCancels(t *testing.T) {
 	s.end()
 }
 
-func TestServeEndsOnAMalformedLine(t *testing.T) {
+func TestServeAnswersAMalformedLineAndKeepsServing(t *testing.T) {
 	h := newHarness()
 	s := startServe(t, h)
 	s.send(`not json`)
 	if reply := s.next(); reply.ID != "" || reply.Error == nil || domain.ErrorCode(reply.Error.Code) != domain.CodeUsage {
 		t.Fatalf("reply=%+v", reply)
 	}
-	select {
-	case code := <-s.done:
-		if code != 0 {
-			t.Fatalf("exit %d", code)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the session kept running after a malformed line")
+	s.send(`{"schema_version":2,"type":"request","id":"old","method":"list"}`)
+	if reply := s.next(); reply.ID != "old" || reply.Error == nil || domain.ErrorCode(reply.Error.Code) != domain.CodeUsage {
+		t.Fatalf("reply=%+v", reply)
 	}
+	s.send(`{"schema_version":1,"type":"request","id":"gone","method":"cancel","params":{"request":"nothing"}}`)
+	if reply := s.next(); reply.ID != "gone" || reply.Error == nil || domain.ErrorCode(reply.Error.Code) != domain.CodeUsage {
+		t.Fatalf("cancel reply=%+v", reply)
+	}
+	s.end()
 }
 
 func TestServePutsWarningsInTheResponse(t *testing.T) {

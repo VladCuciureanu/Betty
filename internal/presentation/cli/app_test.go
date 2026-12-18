@@ -31,6 +31,8 @@ func TestParseArgsRejectsBadFlags(t *testing.T) {
 		{"--json", "--quiet", "scan"},
 		{"--timeout", "0s", "scan"},
 		{"--timeout", "-1s", "scan"},
+		{"--timeout=", "scan"},
+		{"--interval=", "watch", "x", "battery"},
 		{"--timeout"},
 		{"--frobnicate", "scan"},
 		{"--json=yes", "scan"},

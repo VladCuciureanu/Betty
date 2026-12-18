@@ -93,17 +93,22 @@ func (s *Service) readProperty(ctx context.Context, devices []domain.Device, d d
 		return PropertyValue{}, err
 	}
 	var declined DriversDeclined
+	handled := false
 	if s.ports.Drivers != nil {
-		updated, _, err := s.ports.Drivers.GetProperty(ctx, devices, d.ID, name)
+		updated, driverHandled, err := s.ports.Drivers.GetProperty(ctx, devices, d.ID, name)
+		handled = driverHandled
 		switch {
 		case errors.As(err, &declined):
 			// Every driver asked said it doesn't read this, so Betty's own
 			// sources below decide.
-		case err != nil:
+		case err != nil && domain.AsError(err).Retryable:
 			// A driver may need devices that only a scan reports, such as
 			// the advertisements macOS Apple Audio battery readings come
-			// from, so a failed read is tried once more after a scan.
+			// from, so a read that failed for now is tried once more after
+			// a scan.
 			return PropertyValue{}, needsDiscovery(err)
+		case err != nil:
+			return PropertyValue{}, err
 		}
 		if found, ok := domain.FindDevice(updated, d.ID); ok {
 			d = found
@@ -127,7 +132,7 @@ func (s *Service) readProperty(ctx context.Context, devices []domain.Device, d d
 		// The drivers' own reason, without a scan: they answered.
 		return PropertyValue{}, declined.Err
 	default:
-		return PropertyValue{}, needsDiscovery(domain.NewError(domain.CodeUnsupported, "%s does not expose %q", d.Name, name))
+		return PropertyValue{}, scanMightHelp(d, !handled, domain.NewError(domain.CodeUnsupported, "%s does not expose %q", d.Name, name))
 	}
 }
 
@@ -183,6 +188,17 @@ func (s *Service) hasDrivers() bool {
 	return err == nil && len(items) > 0
 }
 
+// scanMightHelp asks for a scan only when one could change the answer for
+// d: no driver has spoken for it (unclaimed) and it has no advertisement
+// data yet, which drivers may recognise it by. Otherwise err stands, so a
+// mistyped property fails at once instead of after a scan.
+func scanMightHelp(d domain.Device, unclaimed bool, err error) error {
+	if unclaimed && !d.Advertised() {
+		return needsDiscovery(err)
+	}
+	return err
+}
+
 // SetProperty changes property name of the device query names to input,
 // a value as text, and returns the value the driver reports afterwards.
 // Its Verified says whether the driver read it back from the device.
@@ -194,7 +210,7 @@ func (s *Service) SetProperty(ctx context.Context, query, name, input string) (P
 			if !s.hasDrivers() {
 				return domain.NewError(domain.CodeDriverRequired, "no installed driver can set %q", name)
 			}
-			return needsDiscovery(domain.NewError(domain.CodeUnsupported, "%s does not expose %q", d.Name, name))
+			return scanMightHelp(d, d.Identification == nil, domain.NewError(domain.CodeUnsupported, "%s does not expose %q", d.Name, name))
 		}
 		if capability.Status != domain.StatusAvailable || !capability.Writable {
 			return domain.NewError(domain.CodeUnsupported, "%s on %s is not writable: %s", name, d.Name, capability.Reason)
@@ -216,7 +232,9 @@ func (s *Service) SetProperty(ctx context.Context, query, name, input string) (P
 		if !handled {
 			return domain.NewError(domain.CodeUnsupported, "no installed driver can set %s on %s", name, d.Name)
 		}
-		d, _ = domain.FindDevice(devices, d.ID)
+		if d, ok = domain.FindDevice(devices, d.ID); !ok {
+			return domain.NewError(domain.CodeInternal, "the drivers lost %s while setting %s", query, name)
+		}
 		property, ok := d.Properties[name]
 		if !ok {
 			return domain.NewError(domain.CodeUnsupported, "the driver did not verify %s after writing it", name)

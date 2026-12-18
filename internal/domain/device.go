@@ -40,6 +40,12 @@ type Device struct {
 	LastSeenAt       *time.Time
 }
 
+// Advertised reports whether d carries advertisement data, which only a
+// scan or an advertising device provides.
+func (d Device) Advertised() bool {
+	return len(d.ManufacturerData) > 0 || len(d.ServiceData) > 0
+}
+
 type ManufacturerData struct {
 	CompanyID uint16
 	Data      string

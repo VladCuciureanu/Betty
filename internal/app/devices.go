@@ -269,11 +269,22 @@ func guardScan(ctx context.Context, scan func(context.Context) ([]domain.Device,
 
 // DeviceKey names the device query resolves to among the OS's known
 // devices, so callers can tell two queries for one device apart from two
-// devices without scanning. A query that resolves to no single known
-// device names itself, in lowercase.
+// devices without scanning. It asks the drivers only when the OS's own
+// names don't settle it. A query that resolves to no single known device
+// names itself, in lowercase.
 func (s *Service) DeviceKey(ctx context.Context, query string) string {
-	if raw, err := s.ports.Radio.List(ctx); err == nil {
-		if d, err := domain.Resolve(domain.MergeDevices(raw), query); err == nil {
+	raw, err := s.ports.Radio.List(ctx)
+	if err != nil {
+		return strings.ToLower(query)
+	}
+	devices := domain.MergeDevices(raw)
+	if d, err := domain.Resolve(devices, query); err == nil {
+		return d.ID
+	}
+	// Drivers name devices the OS knows only by address and tell apart
+	// devices that share a name, as the operation itself will see them.
+	if s.ports.Drivers != nil {
+		if d, err := domain.Resolve(s.ports.Drivers.Inspect(ctx, devices, InspectList), query); err == nil {
 			return d.ID
 		}
 	}
