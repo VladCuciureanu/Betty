@@ -207,6 +207,25 @@ When a driver misses its deadline, Betty kills it and reports `timeout`.
 | `property` | string | `get`, `set`, `watch` | Property name. |
 | `value` | any JSON | `set` | Value to write. |
 | `devices` | array of [Device](#device) | all | Every device Betty currently knows. For `get` and `set` it includes the target. |
+| `host` | object | all, optional | What Betty can do for the driver on this machine. See below. Older versions of Betty omit it. |
+
+`host.unavailable` lists the [host call](#8-host-calls) channels Betty knows
+it cannot open on this machine, so a driver need not try them, or advertise a
+capability that needs one:
+
+```json
+"host":{"unavailable":[{"channel":"l2cap","psm":4097,"reason":"macOS does not permit third-party apps to open the Apple audio control channel (PSM 0x1001)"}]}
+```
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `channel` | string | `l2cap`, `rfcomm`, `gatt`, or `hid`: the host call family, named as its permission. |
+| `psm` | integer | For `l2cap`, narrows the entry to one PSM. Absent or `0` covers every PSM. |
+| `reason` | string | Why, for people. A driver can use it as a capability's `reason`. |
+
+A channel that is not listed may still fail to open. Betty can learn of a
+refusal only when it happens, and then lists the channel in later requests.
+Drivers SHOULD decide from `host`, not from the operating system they run on.
 
 ### `inspect`
 
@@ -492,8 +511,12 @@ HID calls:
 ## 10. How Betty uses driver results
 
 - Betty runs drivers in ascending order of manifest ID and merges their
-  enrichments into its device list. When two drivers report the same property
-  or capability, the later driver wins.
+  enrichments into its device list. When two drivers report the same
+  capability, the later driver wins. A property replaces the current value
+  only when it is as trustworthy: a value read from the device itself beats
+  one marked `correlated`, and, between those, an exact value beats one marked
+  `estimated`. So a driver's estimate never hides the operating system's exact
+  battery reading. Among equals, the later source wins.
 - If a driver fails or times out during an `inspect`, Betty ignores that
   driver's result for the command and continues with the next driver.
 - For `get` and `set`, Betty asks every driver. The request counts as handled

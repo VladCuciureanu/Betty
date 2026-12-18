@@ -12,8 +12,9 @@ import (
 // The driver protocol carries property values as JSON. These functions
 // translate them to and from domain values at the edge.
 
-// domainEnrichments converts what drivers report to domain enrichments.
-func domainEnrichments(enrichments map[string]protocol.Enrichment) map[string]domain.Enrichment {
+// domainEnrichments converts what driver driverID reports to domain
+// enrichments, whose properties name the driver as their source.
+func domainEnrichments(driverID string, enrichments map[string]protocol.Enrichment) map[string]domain.Enrichment {
 	out := make(map[string]domain.Enrichment, len(enrichments))
 	for id, e := range enrichments {
 		converted := domain.Enrichment{PossibleMatches: e.PossibleMatches, Warnings: e.Warnings}
@@ -23,7 +24,7 @@ func domainEnrichments(enrichments map[string]protocol.Enrichment) map[string]do
 		if len(e.Properties) > 0 {
 			converted.Properties = make(map[string]domain.Property, len(e.Properties))
 			for name, p := range e.Properties {
-				converted.Properties[name] = domain.Property{Value: decodeValue(name, p.Value), Unit: p.Unit, Display: p.Display, Estimated: p.Estimated, Resolution: p.Resolution, Verified: p.Verified, Correlated: p.Correlated}
+				converted.Properties[name] = domain.Property{Value: decodeValue(name, p.Value), Unit: p.Unit, Display: p.Display, Estimated: p.Estimated, Resolution: p.Resolution, Verified: p.Verified, Correlated: p.Correlated, Source: domain.DriverSource(driverID)}
 			}
 		}
 		if len(e.Capabilities) > 0 {

@@ -342,3 +342,25 @@ func TestAFailedConformanceCheckFailsTheCommandButKeepsTheResults(t *testing.T) 
 		t.Fatal(err)
 	}
 }
+
+type batteries []domain.BatteryReading
+
+func (b batteries) Batteries(context.Context) ([]domain.BatteryReading, error) { return b, nil }
+
+func TestAScanKeepsTheSystemsExactBatteryOverADriversEstimate(t *testing.T) {
+	f := newFixture(true)
+	exact := domain.Battery{Left: &domain.BatteryPart{Level: 100}, Right: &domain.BatteryPart{Level: 99}, Case: &domain.BatteryPart{Level: 28}}
+	estimate := domain.Battery{Left: &domain.BatteryPart{Level: 100}, Right: &domain.BatteryPart{Level: 90}}.Property()
+	estimate.Estimated, estimate.Resolution, estimate.Correlated, estimate.Source = true, 10, true, domain.DriverSource("acme/buds")
+	f.drivers.properties = map[string]domain.Property{"battery": estimate}
+	f.service = app.New(app.Ports{Radio: f.radio, GATT: f.gatt, Drivers: f.drivers, Registry: f.drivers,
+		Batteries: batteries{{Address: "AA:BB:CC:DD:EE:01", Battery: exact}}})
+	devices, err := f.service.Scan(f.ctx(t))
+	if err != nil || len(devices) != 1 {
+		t.Fatalf("devices=%+v err=%v", devices, err)
+	}
+	battery := devices[0].Properties["battery"]
+	if !battery.Value.Equal(domain.BatteryValue(exact)) || battery.Source.Kind != domain.SourceSystem || battery.Estimated {
+		t.Fatalf("battery=%+v", battery)
+	}
+}

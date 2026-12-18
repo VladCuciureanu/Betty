@@ -15,6 +15,7 @@ import (
 	"time"
 	"unsafe"
 
+	protocol "github.com/vladcuciureanu/betty/driver"
 	"github.com/vladcuciureanu/betty/internal/domain"
 	"github.com/vladcuciureanu/betty/internal/infra/btsock"
 	"github.com/vladcuciureanu/betty/internal/infra/drivers"
@@ -88,6 +89,19 @@ type windowsHost struct {
 
 func New() drivers.Host { return &windowsHost{channels: map[string]*windowsChannel{}} }
 
+// profileDriverMissing is why no L2CAP channel can open without the Betty
+// profile driver.
+const profileDriverMissing = "the Windows Apple Audio Bluetooth profile driver is not installed, or no paired Apple audio device is using it"
+
+// Unavailable reports L2CAP as unavailable while no Betty profile driver
+// instance is present: Windows exposes Classic L2CAP only through one.
+func (*windowsHost) Unavailable() []protocol.UnavailableChannel {
+	if paths, err := airPodsDriverPaths(); err == nil && len(paths) == 0 {
+		return []protocol.UnavailableChannel{{Channel: protocol.PermissionL2CAP, Reason: profileDriverMissing}}
+	}
+	return nil
+}
+
 func (h *windowsHost) OpenL2CAP(ctx context.Context, deviceID string, psm uint16) (string, error) {
 	address, err := windowsAddress(deviceID)
 	if err != nil {
@@ -98,7 +112,7 @@ func (h *windowsHost) OpenL2CAP(ctx context.Context, deviceID string, psm uint16
 		return "", err
 	}
 	if len(paths) == 0 {
-		return "", domain.NewError(domain.CodeUnsupported, "the Windows Apple Audio Bluetooth profile driver is not installed, or no paired Apple audio device is using it")
+		return "", domain.NewError(domain.CodeUnsupported, profileDriverMissing)
 	}
 	if err := ctx.Err(); err != nil {
 		return "", err

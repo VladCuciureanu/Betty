@@ -4,4 +4,4 @@ package l2cap
 
 import "github.com/vladcuciureanu/betty/internal/infra/drivers"
 
-func New() driver.Host { return driver.UnsupportedHost{} }
+func New() drivers.Host { return drivers.UnsupportedHost{} }

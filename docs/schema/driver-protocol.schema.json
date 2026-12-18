@@ -310,6 +310,17 @@
       ],
       "type": "object"
     },
+    "HostInfo": {
+      "properties": {
+        "unavailable": {
+          "items": {
+            "$ref": "#/$defs/UnavailableChannel"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "Identification": {
       "properties": {
         "confidence": {
@@ -607,6 +618,9 @@
           },
           "type": "array"
         },
+        "host": {
+          "$ref": "#/$defs/HostInfo"
+        },
         "id": {
           "type": "string"
         },
@@ -721,6 +735,31 @@
       "required": [
         "key",
         "value"
+      ],
+      "type": "object"
+    },
+    "UnavailableChannel": {
+      "properties": {
+        "channel": {
+          "enum": [
+            "l2cap",
+            "rfcomm",
+            "gatt",
+            "hid"
+          ],
+          "type": "string"
+        },
+        "psm": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "channel",
+        "reason"
       ],
       "type": "object"
     }

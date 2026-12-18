@@ -107,3 +107,51 @@ func TestStructuredValuesHoldOnlyPlainData(t *testing.T) {
 		t.Fatal("accepted a struct")
 	}
 }
+
+func TestAnEstimateNeverHidesAnExactReading(t *testing.T) {
+	exact := Battery{Left: &BatteryPart{Level: 100}, Right: &BatteryPart{Level: 99}, Case: &BatteryPart{Level: 28}}
+	device := bleDevice("02:AB:CD:EF:00:01", "AirPods")
+	device = AttachBatteries([]Device{device}, []BatteryReading{{Address: "02:AB:CD:EF:00:01", Battery: exact}})[0]
+	estimate := Battery{Left: &BatteryPart{Level: 100}, Right: &BatteryPart{Level: 90}}.Property()
+	estimate.Estimated, estimate.Resolution, estimate.Correlated, estimate.Source = true, 10, true, DriverSource("official/apple-audio")
+	device = ApplyEnrichments([]Device{device}, map[string]Enrichment{device.ID: {Properties: map[string]Property{"battery": estimate}}})[0]
+	battery := device.Properties["battery"]
+	if !battery.Value.Equal(BatteryValue(exact)) || battery.Source.Kind != SourceSystem {
+		t.Fatalf("battery=%+v", battery)
+	}
+}
+
+func TestAReadingAsGoodAsTheCurrentOneReplacesIt(t *testing.T) {
+	device := AttachBatteries([]Device{bleDevice("AA:BB:CC:DD:EE:01", "Pad")}, []BatteryReading{{Address: "AA:BB:CC:DD:EE:01", Battery: SingleBattery(40)}})[0]
+	fresh := SingleBattery(42).Property()
+	fresh.Source = DriverSource("example/pad")
+	device = ApplyEnrichments([]Device{device}, map[string]Enrichment{device.ID: {Properties: map[string]Property{"battery": fresh}}})[0]
+	if device.Properties["battery"].Source != DriverSource("example/pad") {
+		t.Fatalf("battery=%+v", device.Properties["battery"])
+	}
+}
+
+func TestTheSystemReplacesOnlyALessTrustworthyBattery(t *testing.T) {
+	estimate := SingleBattery(50).Property()
+	estimate.Estimated = true
+	exact := SingleBattery(70).Property()
+	for _, test := range []struct {
+		current  Property
+		replaced bool
+	}{{estimate, true}, {exact, false}} {
+		device := bleDevice("AA:BB:CC:DD:EE:01", "Pad")
+		device.Properties = map[string]Property{"battery": test.current}
+		device = AttachBatteries([]Device{device}, []BatteryReading{{Address: "AA:BB:CC:DD:EE:01", Battery: SingleBattery(60)}})[0]
+		if replaced := device.Properties["battery"].Source.Kind == SourceSystem; replaced != test.replaced {
+			t.Errorf("current %+v: replaced=%t", test.current, replaced)
+		}
+	}
+}
+
+func TestTrustPutsTheRightDeviceBeforePrecision(t *testing.T) {
+	correlated := Property{Correlated: true}
+	estimated := Property{Estimated: true}
+	if correlated.Trust() >= estimated.Trust() || estimated.Trust() >= (Property{}).Trust() {
+		t.Fatalf("correlated=%d estimated=%d exact=%d", correlated.Trust(), estimated.Trust(), Property{}.Trust())
+	}
+}

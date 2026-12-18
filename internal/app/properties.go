@@ -101,6 +101,7 @@ func (s *Service) readProperty(ctx context.Context, devices []domain.Device, d d
 		}
 	}
 	if property, ok := d.Properties[name]; ok {
+		ReporterFrom(ctx).Debugf("%s of %s from %s", name, d.ID, property.Source)
 		return newPropertyValue(d, name, property)
 	}
 	if capability, ok := d.Capabilities[name]; ok && capability.Status != domain.StatusAvailable {
@@ -134,7 +135,9 @@ func (s *Service) readGATTBattery(ctx context.Context, d domain.Device) (Propert
 	if !ok {
 		return PropertyValue{}, domain.NewError(domain.CodeUnsupported, "%s returned an invalid Battery Level", d.Name)
 	}
-	return newPropertyValue(d, "battery", battery.Property())
+	property := battery.Property()
+	property.Source = domain.Source{Kind: domain.SourceGATT}
+	return newPropertyValue(d, "battery", property)
 }
 
 func (s *Service) readDeviceInformation(ctx context.Context, d domain.Device, name string) (PropertyValue, error) {
@@ -150,7 +153,7 @@ func (s *Service) readDeviceInformation(ctx context.Context, d domain.Device, na
 	if !ok {
 		return PropertyValue{}, domain.NewError(domain.CodeUnsupported, "%s does not report %s", d.Name, name)
 	}
-	return newPropertyValue(d, name, domain.Property{Value: domain.TextValue(value), Display: value})
+	return newPropertyValue(d, name, domain.Property{Value: domain.TextValue(value), Display: value, Source: domain.Source{Kind: domain.SourceGATT}})
 }
 
 // readDeviceInformationService reads and decodes the Device Information

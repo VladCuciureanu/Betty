@@ -369,7 +369,7 @@ func TestListIncludesCorrelatedHIDBattery(t *testing.T) {
 	if code := h.run("--json", "list"); code != 0 {
 		t.Fatalf("code=%d", code)
 	}
-	if !strings.Contains(h.stdout.String(), `"battery":{"value":{"level":90},"unit":"%","display":"90%"}`) {
+	if !strings.Contains(h.stdout.String(), `"battery":{"value":{"level":90},"unit":"%","display":"90%","source":{"kind":"system"}}`) {
 		t.Fatalf("stdout=%s", h.stdout.String())
 	}
 }

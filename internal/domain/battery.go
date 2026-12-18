@@ -87,8 +87,9 @@ type BatteryReading struct {
 	Battery Battery
 }
 
-// AttachBatteries gives each device without a battery property the reading
-// for one of its endpoint addresses. Correlation uses only exact normalized
+// AttachBatteries gives each device the system's reading for one of its
+// endpoint addresses, unless the device's own battery property is at least
+// as trustworthy (see Property.Trust). Correlation uses only exact normalized
 // addresses, never names; an address with two readings, or a device whose
 // endpoints have readings for different addresses, gets none.
 func AttachBatteries(devices []Device, readings []BatteryReading) []Device {
@@ -105,7 +106,8 @@ func AttachBatteries(devices []Device, readings []BatteryReading) []Device {
 		byAddress[address] = reading
 	}
 	for i := range devices {
-		if _, exists := devices[i].Properties["battery"]; exists {
+		current, exists := devices[i].Properties["battery"]
+		if exists && current.Trust() >= systemBattery(Battery{}).Trust() {
 			continue
 		}
 		var reading BatteryReading
@@ -131,8 +133,15 @@ func AttachBatteries(devices []Device, readings []BatteryReading) []Device {
 		if devices[i].Capabilities == nil {
 			devices[i].Capabilities = map[string]DeviceCapability{}
 		}
-		devices[i].Properties["battery"] = reading.Battery.Property()
+		devices[i].Properties["battery"] = systemBattery(reading.Battery)
 		devices[i].Capabilities["battery"] = BatteryCapability()
 	}
 	return devices
+}
+
+// systemBattery is a battery the operating system reports.
+func systemBattery(b Battery) Property {
+	p := b.Property()
+	p.Source = Source{Kind: SourceSystem}
+	return p
 }

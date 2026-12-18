@@ -26,7 +26,6 @@ func inspectDevices(t *testing.T, purpose string, devices ...protocol.Device) ma
 }
 
 func TestInspectRecognizesAndCorrelatesUniqueAirPods(t *testing.T) {
-	withAAP(t, "")
 	devices := []protocol.Device{{ID: "classic", Name: "AirPods Pro", Connected: true}, {ID: "ble", Name: "uuid", ManufacturerData: []protocol.ManufacturerData{{CompanyID: 0x004c, Data: "07190124202b998f110004446263ff09d489000000061e82f24d93"}}}}
 	enrichments := inspectDevices(t, protocol.PurposeScan, devices...)
 	classic := enrichments["classic"]
@@ -103,7 +102,7 @@ func TestSingleBeatsBatteryUsesTheSingleBatteryShape(t *testing.T) {
 }
 
 func TestPowerbeatsPro2NameSelectsMostSpecificCapabilities(t *testing.T) {
-	capabilities := connectedAppleAudioCapabilities(protocol.Device{Name: "Powerbeats Pro 2"}, nil)
+	capabilities := connectedAppleAudioCapabilities(protocol.Device{Name: "Powerbeats Pro 2"}, nil, "")
 	if _, ok := capabilities["heart_rate"]; !ok {
 		t.Fatalf("capabilities=%#v", capabilities)
 	}
@@ -138,7 +137,7 @@ func TestAnotherVendorsProductIDIsIgnored(t *testing.T) {
 }
 
 func TestAppleAudioCapabilitiesUseGenericPropertyTypes(t *testing.T) {
-	capabilities := appleAudioCapabilities(appleAudioModels[0x1420])
+	capabilities := appleAudioCapabilities(appleAudioModels[0x1420], "")
 	if capabilities["battery"].Kind != "battery" || capabilities["noise_control"].Kind != "enum" {
 		t.Fatalf("capabilities=%#v", capabilities)
 	}
@@ -279,7 +278,6 @@ func TestKeysMustResolveTheAdvertisersAddress(t *testing.T) {
 }
 
 func TestAnUnreadableKeyringIsNotOverwritten(t *testing.T) {
-	withAAP(t, "")
 	host, child := net.Pipe()
 	done := make(chan error, 1)
 	go func() {
@@ -333,11 +331,16 @@ type fakeBetty struct {
 	opened   bool
 	deniedID string
 	calls    []string
+	// host is what each request says about the host.
+	host *protocol.HostInfo
 }
 
 func (b *fakeBetty) request(request protocol.Request) protocol.Response {
 	b.t.Helper()
 	request.Protocol, request.Type = protocol.Version, protocol.TypeRequest
+	if request.Host == nil {
+		request.Host = b.host
+	}
 	if err := b.encoder.Encode(request); err != nil {
 		b.t.Fatal(err)
 	}
@@ -409,7 +412,6 @@ func (b *fakeBetty) hostCall(call protocol.Message) (any, string) {
 }
 
 func TestAppleAudioDriverServesOverProtocol(t *testing.T) {
-	withAAP(t, "")
 	t.Setenv("BETTY_VALIDATE_APPLE_AUDIO_CONTROLS", "")
 	host, child := net.Pipe()
 	done := make(chan error, 1)
@@ -479,7 +481,6 @@ func TestAppleAudioDriverServesOverProtocol(t *testing.T) {
 }
 
 func TestNoiseControlWriteWaitsForTheRequestedMode(t *testing.T) {
-	withAAP(t, "")
 	t.Setenv("BETTY_VALIDATE_APPLE_AUDIO_CONTROLS", "1")
 	host, child := net.Pipe()
 	done := make(chan error, 1)
@@ -515,17 +516,7 @@ func TestAMissingEarbudIsNotReportedAsASingleBattery(t *testing.T) {
 	}
 }
 
-// withAAP sets the reason this platform can't open the AAP channel for one
-// test; an empty reason makes the channel available.
-func withAAP(t *testing.T, unavailable string) {
-	t.Helper()
-	previous := aapUnavailable
-	aapUnavailable = unavailable
-	t.Cleanup(func() { aapUnavailable = previous })
-}
-
 func TestWithoutAAPNoiseControlIsUnsupportedAndBatteryComesFromAdvertisements(t *testing.T) {
-	withAAP(t, "no AAP here")
 	t.Setenv("BETTY_VALIDATE_APPLE_AUDIO_CONTROLS", "1")
 	host, child := net.Pipe()
 	done := make(chan error, 1)
@@ -533,7 +524,8 @@ func TestWithoutAAPNoiseControlIsUnsupportedAndBatteryComesFromAdvertisements(t 
 		defer child.Close()
 		done <- protocol.Driver{Manifest: manifest, Inspect: inspect, Get: get, Set: set}.Run(nil, child, child)
 	}()
-	betty := &fakeBetty{t: t, encoder: json.NewEncoder(host), decoder: json.NewDecoder(host), storage: map[string]string{}}
+	betty := &fakeBetty{t: t, encoder: json.NewEncoder(host), decoder: json.NewDecoder(host), storage: map[string]string{},
+		host: &protocol.HostInfo{Unavailable: []protocol.UnavailableChannel{{Channel: protocol.PermissionL2CAP, PSM: airPodsPSM, Reason: "no AAP here"}}}}
 	devices := []protocol.Device{
 		{ID: "classic", Name: "AirPods Pro", Connected: true},
 		{ID: "ble", ManufacturerData: []protocol.ManufacturerData{{CompanyID: 0x004c, Data: "0719010e20209904000000"}}},
@@ -562,7 +554,6 @@ func TestWithoutAAPNoiseControlIsUnsupportedAndBatteryComesFromAdvertisements(t 
 // given stored keyring and returns how often the system keychain was asked.
 func batteryReadLookups(t *testing.T, storage map[string]string) int {
 	t.Helper()
-	withAAP(t, "")
 	lookups := 0
 	original := systemKeys
 	systemKeys = func(protocol.Device) (appleAudioKeys, error) {

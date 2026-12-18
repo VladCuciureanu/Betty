@@ -43,7 +43,36 @@ type Request struct {
 	Property string          `json:"property,omitempty"`
 	Value    json.RawMessage `json:"value,omitempty"`
 	Devices  []Device        `json:"devices"`
+	// Host says what Betty can do for the driver on this machine. Older
+	// hosts omit it.
+	Host *HostInfo `json:"host,omitempty"`
 }
+
+// HostInfo describes the host a request comes from.
+type HostInfo struct {
+	// Unavailable lists the channels the host knows it cannot open, so a
+	// driver need not try them. A channel that is not listed may still
+	// fail to open.
+	Unavailable []UnavailableChannel `json:"unavailable,omitempty"`
+}
+
+// UnavailableChannel is a kind of channel the host cannot open.
+type UnavailableChannel struct {
+	// Channel is the host call family, named as its permission:
+	// PermissionL2CAP, PermissionRFCOMM, PermissionGATT or PermissionHID.
+	Channel string `json:"channel"`
+	// PSM narrows an L2CAP entry to one PSM. Zero covers every PSM.
+	PSM uint16 `json:"psm,omitempty"`
+	// Reason says why, for people.
+	Reason string `json:"reason"`
+}
+
+// Covers reports whether u rules out opening channel, and for L2CAP the
+// given PSM.
+func (u UnavailableChannel) Covers(channel string, psm uint16) bool {
+	return u.Channel == channel && (u.PSM == 0 || u.PSM == psm)
+}
+
 type Response struct {
 	Protocol    int                   `json:"protocol"`
 	Type        string                `json:"type,omitempty"`

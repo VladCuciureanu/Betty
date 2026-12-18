@@ -67,6 +67,7 @@ type Property struct {
 	Resolution int             `json:"resolution,omitempty"`
 	Verified   bool            `json:"verified,omitempty"`
 	Correlated bool            `json:"correlated,omitempty"`
+	Source     *Source         `json:"source,omitempty"`
 }
 
 type DeviceCapability struct {
@@ -127,7 +128,23 @@ func FromDevices(devices []domain.Device) []Device {
 }
 
 func FromProperty(p domain.Property) Property {
-	return Property{Value: EncodeValue(p.Value), Unit: p.Unit, Display: p.Display, Estimated: p.Estimated, Resolution: p.Resolution, Verified: p.Verified, Correlated: p.Correlated}
+	return Property{Value: EncodeValue(p.Value), Unit: p.Unit, Display: p.Display, Estimated: p.Estimated, Resolution: p.Resolution, Verified: p.Verified, Correlated: p.Correlated, Source: FromSource(p.Source)}
+}
+
+// Source is what reported a property value: "system" (the operating
+// system), "gatt" (a standard GATT profile) or "driver", with the driver's
+// ID.
+type Source struct {
+	Kind   string `json:"kind"`
+	Driver string `json:"driver,omitempty"`
+}
+
+// FromSource converts a known source; an unknown one is left out.
+func FromSource(s domain.Source) *Source {
+	if s.IsZero() {
+		return nil
+	}
+	return &Source{Kind: string(s.Kind), Driver: s.Driver}
 }
 
 type Capabilities struct {
@@ -209,12 +226,13 @@ type PropertyResult struct {
 	Resolution int             `json:"resolution,omitempty"`
 	// Verified is set only by set: whether the driver read the value back
 	// from the device after writing it.
-	Verified   *bool `json:"verified,omitempty"`
-	Correlated bool  `json:"correlated,omitempty"`
+	Verified   *bool   `json:"verified,omitempty"`
+	Correlated bool    `json:"correlated,omitempty"`
+	Source     *Source `json:"source,omitempty"`
 }
 
 func FromPropertyValue(v app.PropertyValue) PropertyResult {
-	return PropertyResult{DeviceID: v.DeviceID, Property: v.Name, Value: EncodeValue(v.Value), Unit: v.Unit, Estimated: v.Estimated, Resolution: v.Resolution, Correlated: v.Correlated}
+	return PropertyResult{DeviceID: v.DeviceID, Property: v.Name, Value: EncodeValue(v.Value), Unit: v.Unit, Estimated: v.Estimated, Resolution: v.Resolution, Correlated: v.Correlated, Source: FromSource(v.Source)}
 }
 
 // FromSetProperty is the result of set, which says whether the value was
@@ -241,6 +259,8 @@ type PropertyEntry struct {
 	Unit       string          `json:"unit,omitempty"`
 	Estimated  bool            `json:"estimated,omitempty"`
 	Resolution int             `json:"resolution,omitempty"`
+	Correlated bool            `json:"correlated,omitempty"`
+	Source     *Source         `json:"source,omitempty"`
 	Error      *Error          `json:"error,omitempty"`
 }
 
@@ -252,6 +272,7 @@ func FromPropertyOutcomes(outcomes []app.PropertyOutcome) []PropertyEntry {
 			entry.Error = FromError(o.Err)
 		} else {
 			entry.Value, entry.Unit, entry.Estimated, entry.Resolution = EncodeValue(o.Property.Value), o.Property.Unit, o.Property.Estimated, o.Property.Resolution
+			entry.Correlated, entry.Source = o.Property.Correlated, FromSource(o.Property.Source)
 		}
 		out[i] = entry
 	}

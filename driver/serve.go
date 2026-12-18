@@ -124,6 +124,9 @@ func (d Driver) handle(host *Session, request Request) (response Response) {
 	if request.Protocol != Version {
 		return errorResponse(Errorf(CodeUnsupported, "driver protocol %d is unsupported; this driver speaks %d", request.Protocol, Version))
 	}
+	if host != nil {
+		host.host = request.Host
+	}
 	switch request.Method {
 	case MethodInspect:
 		if d.Inspect == nil {
