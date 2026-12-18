@@ -175,9 +175,9 @@ func (m *Manager) l2capStream() stream {
 			if _, err := s.device(p.DeviceID); err != nil {
 				return "", err
 			}
-			return m.host.OpenL2CAP(ctx, p.DeviceID, p.PSM)
+			return m.hosts.L2CAP.OpenL2CAP(ctx, p.DeviceID, p.PSM)
 		},
-		read: m.host.ReadL2CAP, write: m.host.WriteL2CAP, close: m.host.CloseL2CAP,
+		read: m.hosts.L2CAP.ReadL2CAP, write: m.hosts.L2CAP.WriteL2CAP, close: m.hosts.L2CAP.CloseL2CAP,
 	}
 }
 
@@ -192,9 +192,9 @@ func (m *Manager) rfcommStream() stream {
 			if _, err := s.device(p.DeviceID); err != nil {
 				return "", err
 			}
-			return m.rfcomm.OpenRFCOMM(ctx, p.DeviceID, p.ServiceUUID)
+			return m.hosts.RFCOMM.OpenRFCOMM(ctx, p.DeviceID, p.ServiceUUID)
 		},
-		read: m.rfcomm.ReadRFCOMM, write: m.rfcomm.WriteRFCOMM, close: m.rfcomm.CloseRFCOMM,
+		read: m.hosts.RFCOMM.ReadRFCOMM, write: m.hosts.RFCOMM.WriteRFCOMM, close: m.hosts.RFCOMM.CloseRFCOMM,
 	}
 }
 
@@ -351,11 +351,11 @@ func (m *Manager) handleHID(ctx context.Context, call hostCall) (any, error) {
 		if address == "" {
 			return nil, domain.NewError(domain.CodeUnsupported, "device %q has no Bluetooth address", p.DeviceID)
 		}
-		collection, err := m.hid.OpenHID(ctx, address, p.UsagePage, p.Usage)
+		collection, err := m.hosts.HID.OpenHID(ctx, address, p.UsagePage, p.Usage)
 		if err != nil {
 			return nil, err
 		}
-		s.open("hid", collection.HandleID, func(ctx context.Context) error { return m.hid.CloseHID(ctx, collection.HandleID) })
+		s.open("hid", collection.HandleID, func(ctx context.Context) error { return m.hosts.HID.CloseHID(ctx, collection.HandleID) })
 		return collection, nil
 	}
 	var p struct {
@@ -376,19 +376,19 @@ func (m *Manager) handleHID(ctx context.Context, call hostCall) (any, error) {
 			return nil, err
 		}
 		defer cancel()
-		data, err := m.hid.ReadHID(readCtx, p.HandleID)
+		data, err := m.hosts.HID.ReadHID(readCtx, p.HandleID)
 		if err != nil {
 			return nil, err
 		}
 		return map[string]string{"data": hex.EncodeToString(data)}, nil
 	case "get_feature":
-		data, err := m.hid.GetHIDFeature(ctx, p.HandleID, p.ReportID)
+		data, err := m.hosts.HID.GetHIDFeature(ctx, p.HandleID, p.ReportID)
 		if err != nil {
 			return nil, err
 		}
 		return map[string]string{"data": hex.EncodeToString(data)}, nil
 	case "close":
-		if err := m.hid.CloseHID(ctx, p.HandleID); err != nil {
+		if err := m.hosts.HID.CloseHID(ctx, p.HandleID); err != nil {
 			return nil, err
 		}
 		s.closed("hid", p.HandleID)
@@ -443,7 +443,7 @@ func (m *Manager) gattConnection(ctx context.Context, s *hostSession, deviceID s
 	if address == "" {
 		return nil, domain.NewError(domain.CodeUnsupported, "device %q has no BLE endpoint", deviceID)
 	}
-	conn, err := m.gattHost.OpenGATT(ctx, address)
+	conn, err := m.hosts.GATT.OpenGATT(ctx, address)
 	if err != nil {
 		return nil, err
 	}

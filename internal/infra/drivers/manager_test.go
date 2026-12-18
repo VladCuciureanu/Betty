@@ -56,7 +56,7 @@ func (f *fakeHost) CloseL2CAP(context.Context, string) error { return nil }
 func TestHostL2CAPIsScopedToSelectedDevicesAndChannels(t *testing.T) {
 	m := NewAt(t.TempDir())
 	host := &fakeHost{}
-	m.SetHost(host)
+	m.UseHosts(Hosts{L2CAP: host})
 	manifest := protocol.Manifest{ID: "official/test", Permissions: []string{"l2cap"}}
 	session := newHostSession([]protocol.Device{{ID: "device"}})
 	params, _ := json.Marshal(protocol.L2CAPOpenParams{DeviceID: "device", PSM: 25})
@@ -83,7 +83,7 @@ func TestHostL2CAPIsScopedToSelectedDevicesAndChannels(t *testing.T) {
 func TestHostRFCOMMIsPermissionAndDeviceScoped(t *testing.T) {
 	m := NewAt(t.TempDir())
 	host := &fakeRFCOMMHost{}
-	m.SetRFCOMMHost(host)
+	m.UseHosts(Hosts{RFCOMM: host})
 	manifest := protocol.Manifest{ID: "official/sony-headphones", Permissions: []string{"rfcomm"}}
 	session := newHostSession([]protocol.Device{{ID: "sony"}})
 	params, _ := json.Marshal(protocol.RFCOMMOpenParams{DeviceID: "sony", ServiceUUID: "956c"})

@@ -75,7 +75,7 @@ func gattTest(t *testing.T) (*Manager, *fakeGATTHost, *hostSession, protocol.Man
 	t.Helper()
 	m := NewAt(t.TempDir())
 	host := &fakeGATTHost{conn: newFakeGATTConn()}
-	m.SetGATTHost(host)
+	m.UseHosts(Hosts{GATT: host})
 	session := newHostSession([]protocol.Device{
 		{ID: "sensor", Endpoints: []protocol.Endpoint{{ID: "AA:BB:CC:DD:EE:FF", Transport: "ble", Address: "AA:BB:CC:DD:EE:FF"}}},
 		{ID: "classic", Endpoints: []protocol.Endpoint{{ID: "11:22:33:44:55:66", Transport: "classic", Address: "11:22:33:44:55:66"}}},
@@ -188,8 +188,7 @@ func TestGATTHostCallsAreScoped(t *testing.T) {
 
 func TestChannelsWithTheSameIDOnTwoTransportsStayApart(t *testing.T) {
 	m := NewAt(t.TempDir())
-	m.SetHost(&fakeHost{})
-	m.SetRFCOMMHost(&fakeRFCOMMHost{})
+	m.UseHosts(Hosts{L2CAP: &fakeHost{}, RFCOMM: &fakeRFCOMMHost{}})
 	session := newHostSession([]protocol.Device{{ID: "device"}})
 	driver := protocol.Manifest{ID: "example/both", Permissions: []string{protocol.PermissionL2CAP, protocol.PermissionRFCOMM}}
 	if _, err := call(t, m, driver, session, protocol.HostL2CAPOpen, protocol.L2CAPOpenParams{DeviceID: "device", PSM: 25}); err != nil {

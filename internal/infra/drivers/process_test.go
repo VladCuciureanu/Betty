@@ -315,7 +315,7 @@ func TestUpgradeReplacesTheDriverAndKeepsItsState(t *testing.T) {
 	if err != nil || manifest.Version != "2" {
 		t.Fatalf("manifest=%+v err=%v", manifest, err)
 	}
-	if items := mustList(m); len(items) != 1 || items[0].Version != "2" {
+	if items := mustList(m.catalog); len(items) != 1 || items[0].Version != "2" {
 		t.Fatalf("installed=%+v", items)
 	}
 	if value, found, err := m.storageGet(old, "keys/kept"); err != nil || !found || value != "secret" {
