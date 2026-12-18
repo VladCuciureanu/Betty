@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/vladcuciureanu/betty/internal/domain"
-	"github.com/vladcuciureanu/betty/internal/hidbattery"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden files")
@@ -67,7 +66,7 @@ func goldenHarness() (*harness, *adapterBackend) {
 	h.ble.battery = []byte{64}
 	h.ble.info = map[string]string{"manufacturer": "Acme", "model": "S1"}
 	h.ble.devices = []domain.Device{bleDevice("AA:BB:CC:DD:EE:07", "Tag")}
-	h.hid = fakeHID{observations: []hidbattery.Observation{{Address: "AA:BB:CC:DD:EE:05", Percentage: 55, Source: "hid"}}}
+	h.hid = fakeHID{readings: []domain.BatteryReading{{Address: "AA:BB:CC:DD:EE:05", Battery: domain.SingleBattery(55)}}}
 	return h, goldenBackend()
 }
 

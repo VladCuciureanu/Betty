@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/vladcuciureanu/betty/internal/ble"
 	"github.com/vladcuciureanu/betty/internal/domain"
+	"github.com/vladcuciureanu/betty/internal/infra/ble"
 )
 
 // singleAdapter, like the macOS and Windows backends, can't select an
