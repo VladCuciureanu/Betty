@@ -324,10 +324,10 @@ func TestADriverWatchReportsEachChangeOnce(t *testing.T) {
 
 func TestDriverManagementNeedsTheRegistry(t *testing.T) {
 	f := newFixture(false)
-	if _, err := f.service.ListDrivers(); code(err) != domain.CodeUnsupported {
+	if _, err := f.service.Drivers.List(); code(err) != domain.CodeUnsupported {
 		t.Fatalf("err=%v", err)
 	}
-	if err := f.service.RemoveDriver("acme/buds"); code(err) != domain.CodeUnsupported {
+	if err := f.service.Drivers.Remove("acme/buds"); code(err) != domain.CodeUnsupported {
 		t.Fatalf("err=%v", err)
 	}
 }
@@ -335,12 +335,12 @@ func TestDriverManagementNeedsTheRegistry(t *testing.T) {
 func TestAFailedConformanceCheckFailsTheCommandButKeepsTheResults(t *testing.T) {
 	f := newFixture(true)
 	f.drivers.checks = []domain.DriverCheck{{Name: "prints a manifest", Passed: true}, {Name: "exits", Passed: false, Detail: "still running"}}
-	results, err := f.service.CheckDriver(f.ctx(t), "/bin/driver")
+	results, err := f.service.Drivers.Check(f.ctx(t), "/bin/driver")
 	if len(results) != 2 || code(err) != domain.CodeUnsupported || !strings.Contains(err.Error(), "1 of 2") {
 		t.Fatalf("results=%v err=%v", results, err)
 	}
 	f.drivers.checks = f.drivers.checks[:1]
-	if _, err := f.service.CheckDriver(f.ctx(t), "/bin/driver"); err != nil {
+	if _, err := f.service.Drivers.Check(f.ctx(t), "/bin/driver"); err != nil {
 		t.Fatal(err)
 	}
 }

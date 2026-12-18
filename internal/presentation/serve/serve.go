@@ -425,7 +425,7 @@ func (s *session) plan(method string, p params) (call, error) {
 		}, p.Property, value)
 	case "adapter":
 		return call{run: func(ctx context.Context, _ callContext) (any, error) {
-			adapters, err := svc.Adapters(ctx)
+			adapters, err := svc.Adapters.List(ctx)
 			return jsonapi.FromAdapters(adapters), err
 		}}, nil
 	case "adapter.set":
@@ -441,7 +441,7 @@ func (s *session) plan(method string, p params) (call, error) {
 			return call{}, err
 		}
 		return call{run: func(ctx context.Context, _ callContext) (any, error) {
-			state, err := svc.SetAdapter(ctx, change)
+			state, err := svc.Adapters.Set(ctx, change)
 			return jsonapi.FromAdapter(state), err
 		}}, nil
 	case "subscribe":
@@ -455,7 +455,7 @@ func (s *session) plan(method string, p params) (call, error) {
 			}}, nil
 		case p.Device != "" && characteristic != "":
 			return call{stream: true, device: p.Device, run: func(ctx context.Context, c callContext) (any, error) {
-				return nil, svc.GATTWatch(ctx, p.Device, characteristic, func(v app.GATTValue) error {
+				return nil, svc.GATT.Watch(ctx, p.Device, characteristic, func(v app.GATTValue) error {
 					c.emit(jsonapi.FromGATTNotification(v))
 					return nil
 				})
@@ -472,32 +472,32 @@ func (s *session) plan(method string, p params) (call, error) {
 		return call{}, domain.NewError(domain.CodeUsage, "subscribe needs device and property, device and characteristic, or devices: true")
 	case "gatt.services":
 		return device(func(ctx context.Context, _ callContext) (any, error) {
-			services, err := svc.GATTServices(ctx, p.Device)
+			services, err := svc.GATT.Services(ctx, p.Device)
 			return jsonapi.FromGATTServices(services), err
 		})
 	case "gatt.characteristics":
 		return device(func(ctx context.Context, _ callContext) (any, error) {
-			characteristics, err := svc.GATTCharacteristics(ctx, p.Device, p.Service)
+			characteristics, err := svc.GATT.Characteristics(ctx, p.Device, p.Service)
 			return jsonapi.FromGATTCharacteristics(characteristics), err
 		})
 	case "gatt.mtu":
 		return device(func(ctx context.Context, _ callContext) (any, error) {
-			result, err := svc.GATTMTUOf(ctx, p.Device)
+			result, err := svc.GATT.MTU(ctx, p.Device)
 			return jsonapi.FromGATTMTU(result), err
 		})
 	case "gatt.read":
 		return device(func(ctx context.Context, _ callContext) (any, error) {
-			result, err := svc.GATTRead(ctx, p.Device, characteristic)
+			result, err := svc.GATT.Read(ctx, p.Device, characteristic)
 			return jsonapi.FromGATTValue(result), err
 		}, characteristic)
 	case "gatt.descriptors":
 		return device(func(ctx context.Context, _ callContext) (any, error) {
-			descriptors, err := svc.GATTDescriptors(ctx, p.Device, characteristic)
+			descriptors, err := svc.GATT.Descriptors(ctx, p.Device, characteristic)
 			return jsonapi.FromGATTDescriptors(descriptors), err
 		}, characteristic)
 	case "gatt.read_descriptor":
 		return device(func(ctx context.Context, _ callContext) (any, error) {
-			result, err := svc.GATTReadDescriptor(ctx, p.Device, characteristic, p.Descriptor)
+			result, err := svc.GATT.ReadDescriptor(ctx, p.Device, characteristic, p.Descriptor)
 			return jsonapi.FromGATTValue(result), err
 		}, characteristic, p.Descriptor)
 	case "gatt.write", "gatt.write_descriptor":
@@ -516,9 +516,9 @@ func (s *session) plan(method string, p params) (call, error) {
 			var result app.GATTWrite
 			var err error
 			if method == "gatt.write" {
-				result, err = svc.GATTWriteValue(ctx, p.Device, characteristic, value, !p.WithoutResponse)
+				result, err = svc.GATT.Write(ctx, p.Device, characteristic, value, !p.WithoutResponse)
 			} else {
-				result, err = svc.GATTWriteDescriptor(ctx, p.Device, characteristic, p.Descriptor, value)
+				result, err = svc.GATT.WriteDescriptor(ctx, p.Device, characteristic, p.Descriptor, value)
 			}
 			return jsonapi.FromGATTWrite(result), err
 		}, fields...)

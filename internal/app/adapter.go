@@ -6,16 +6,19 @@ import (
 	"github.com/vladcuciureanu/betty/internal/domain"
 )
 
-func (s *Service) adapters() (AdapterControl, error) {
-	if s.ports.Adapters == nil {
+// AdapterAdmin reports and changes the local Bluetooth adapters.
+type AdapterAdmin struct{ control AdapterControl }
+
+func (a AdapterAdmin) adapters() (AdapterControl, error) {
+	if a.control == nil {
 		return nil, domain.NewError(domain.CodeUnsupported, "this platform backend cannot report the Bluetooth adapter")
 	}
-	return s.ports.Adapters, nil
+	return a.control, nil
 }
 
-// Adapters lists the local Bluetooth adapters.
-func (s *Service) Adapters(ctx context.Context) ([]domain.Adapter, error) {
-	adapters, err := s.adapters()
+// List lists the local Bluetooth adapters.
+func (a AdapterAdmin) List(ctx context.Context) ([]domain.Adapter, error) {
+	adapters, err := a.adapters()
 	if err != nil {
 		return nil, err
 	}
@@ -23,10 +26,10 @@ func (s *Service) Adapters(ctx context.Context) ([]domain.Adapter, error) {
 	return nonNil(list), err
 }
 
-// SetAdapter changes the default adapter and returns its state read back
+// Set changes the default adapter and returns its state read back
 // afterwards. It fails unless the adapter really made the change.
-func (s *Service) SetAdapter(ctx context.Context, change domain.AdapterChange) (domain.Adapter, error) {
-	adapters, err := s.adapters()
+func (a AdapterAdmin) Set(ctx context.Context, change domain.AdapterChange) (domain.Adapter, error) {
+	adapters, err := a.adapters()
 	if err != nil {
 		return domain.Adapter{}, err
 	}

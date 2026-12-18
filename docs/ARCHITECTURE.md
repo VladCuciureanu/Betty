@@ -52,17 +52,19 @@ while the system's battery never replaces one the device already has
 
 ## Application
 
-`app.Service` offers every use case:
+`app.Service` offers every use case. Its own methods are the device use
+cases, which all find a device the same way; three groups hold the rest:
 
-- **Queries:** `List`, `Scan`, `Inspect`, `Capabilities`, `GetProperty`,
-  `GetPropertyAll`, `Adapters`, `GATTServices`, `GATTCharacteristics`,
-  `GATTDescriptors`, `GATTRead`, `GATTReadDescriptor`, `GATTMTUOf`,
-  `ListDrivers`, `CheckDriver`.
-- **Commands:** `Pair`, `Unpair`, `Connect`, `Disconnect`, `SetProperty`,
-  `SetAdapter`, `GATTWriteValue`, `GATTWriteDescriptor`, `InstallDriver`,
-  `UpgradeDriver`, `RemoveDriver`, `ExportDriverState`, `ImportDriverState`.
-- **Watches,** which run until their context ends: `WatchProperty`,
-  `WatchDevices`, `GATTWatch`.
+- **Devices** (`Service`): `List`, `Scan`, `Inspect`, `Capabilities`,
+  `DeviceKey`, `Pair`, `Unpair`, `Connect`, `Disconnect`, `GetProperty`,
+  `GetPropertyAll`, `SetProperty`, and the watches `WatchProperty` and
+  `WatchDevices`, which run until their context ends.
+- **GATT** (`Service.GATT`): `Services`, `Characteristics`, `Descriptors`,
+  `Read`, `ReadDescriptor`, `MTU`, `Write`, `WriteDescriptor`, `Watch`.
+  It finds its device through the device use cases.
+- **Drivers** (`Service.Drivers`): `List`, `Install`, `Upgrade`, `Remove`,
+  `ExportState`, `ImportState`, `Check`.
+- **Adapters** (`Service.Adapters`): `List`, `Set`.
 
 It reaches the outside world only through ports (`app.Ports`):
 
