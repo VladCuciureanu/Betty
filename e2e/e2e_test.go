@@ -121,7 +121,7 @@ func TestADroppedLinkEndsAGATTWatch(t *testing.T) {
 	if ctx.Err() != nil {
 		t.Fatal("the watch kept running after the device dropped the link")
 	}
-	if want := domain.ExitCode(domain.NewError(domain.CodeDisconnected, "")); r.code != want {
+	if want := exitCode(domain.NewError(domain.CodeDisconnected, "")); r.code != want {
 		t.Fatalf("exit %d, want %d (device_disconnected)\n%s", r.code, want, r.stderr)
 	}
 }

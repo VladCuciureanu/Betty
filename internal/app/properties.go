@@ -6,13 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
-	"slices"
-	"strconv"
-	"strings"
 	"time"
 
-	protocol "github.com/vladcuciureanu/betty/driver"
 	"github.com/vladcuciureanu/betty/internal/domain"
 	"github.com/vladcuciureanu/betty/internal/driver"
 )
@@ -137,7 +132,7 @@ func (a *application) getAll(ctx context.Context, name string) error {
 // readProperty reads name from d, asking drivers first and then standard
 // GATT services. It returns needsDiscovery when a scan might help.
 func (a *application) readProperty(ctx context.Context, devices []domain.Device, d domain.Device, name string) (propertyResult, error) {
-	if err := requireConnection(d, name, "reading"); err != nil {
+	if err := d.RequireConnection(name, "reading"); err != nil {
 		return propertyResult{}, err
 	}
 	var declined driver.Declined
@@ -153,7 +148,7 @@ func (a *application) readProperty(ctx context.Context, devices []domain.Device,
 			// from, so a failed read is tried once more after a scan.
 			return propertyResult{}, needsDiscovery(err)
 		}
-		if found, ok := findByID(updated, d.ID); ok {
+		if found, ok := domain.FindDevice(updated, d.ID); ok {
 			d = found
 		}
 	}
@@ -166,7 +161,7 @@ func (a *application) readProperty(ctx context.Context, devices []domain.Device,
 	switch {
 	case name == "battery":
 		return a.readGATTBattery(ctx, d)
-	case deviceInformationName(name) != "":
+	case domain.DeviceInformationField(name) != "":
 		return a.readDeviceInformation(ctx, d, name)
 	case !a.hasDrivers():
 		return propertyResult{}, domain.NewError(domain.CodeDriverRequired, "no installed driver provides %q; Betty itself reads only battery and Device Information properties", name)
@@ -176,16 +171,6 @@ func (a *application) readProperty(ctx context.Context, devices []domain.Device,
 	default:
 		return propertyResult{}, needsDiscovery(domain.NewError(domain.CodeUnsupported, "%s does not expose %q", d.Name, name))
 	}
-}
-
-// requireConnection refuses an operation on a capability that works only
-// while the device is connected, when it isn't, with the same message
-// whichever driver provides the capability.
-func requireConnection(d domain.Device, name, operation string) error {
-	if capability, ok := d.Capabilities[name]; ok && capability.RequiresConnection && !d.Connected {
-		return domain.NewError(domain.CodeDisconnected, "%s %s needs %s to be connected over Bluetooth", operation, name, d.Name)
-	}
-	return nil
 }
 
 func (a *application) readGATTBattery(ctx context.Context, d domain.Device) (propertyResult, error) {
@@ -200,8 +185,7 @@ func (a *application) readGATTBattery(ctx context.Context, d domain.Device) (pro
 	if len(value) != 1 || value[0] > 100 {
 		return propertyResult{}, domain.NewError(domain.CodeUnsupported, "%s returned an invalid Battery Level", d.Name)
 	}
-	raw, _ := json.Marshal(protocol.SingleBattery(protocol.BatteryComponent{Level: int(value[0])}))
-	return newPropertyResult(d, "battery", domain.Property{Value: raw, Unit: "%", Display: fmt.Sprintf("%d%%", value[0])})
+	return newPropertyResult(d, "battery", domain.SingleBattery(int(value[0])).Property())
 }
 
 func (a *application) readDeviceInformation(ctx context.Context, d domain.Device, name string) (propertyResult, error) {
@@ -213,26 +197,12 @@ func (a *application) readDeviceInformation(ctx context.Context, d domain.Device
 	if err != nil {
 		return propertyResult{}, err
 	}
-	value, ok := information[deviceInformationName(name)]
+	value, ok := information[domain.DeviceInformationField(name)]
 	if !ok {
 		return propertyResult{}, domain.NewError(domain.CodeUnsupported, "%s does not report %s", d.Name, name)
 	}
 	raw, _ := json.Marshal(value)
 	return newPropertyResult(d, name, domain.Property{Value: raw, Display: value})
-}
-
-// deviceInformationName maps a property to its Device Information Service
-// field, or returns "" for other properties.
-func deviceInformationName(property string) string {
-	switch property {
-	case "manufacturer", "model", "serial_number", "hardware_revision", "software_revision",
-		"firmware_version", "system_id", "pnp_id", "regulatory_certification":
-		return property
-	case "firmware_revision": // the characteristic's own name
-		return "firmware_version"
-	default:
-		return ""
-	}
 }
 
 func (a *application) hasDrivers() bool {
@@ -256,10 +226,10 @@ func (a *application) set(ctx context.Context, args []string) error {
 		if capability.Status != domain.StatusAvailable || !capability.Writable {
 			return domain.NewError(domain.CodeUnsupported, "%s on %s is not writable: %s", name, d.Name, capability.Reason)
 		}
-		if err := requireConnection(d, name, "setting"); err != nil {
+		if err := d.RequireConnection(name, "setting"); err != nil {
 			return err
 		}
-		value, err := propertyInput(capability, name, input)
+		value, err := capability.ParseInput(name, input)
 		if err != nil {
 			return err
 		}
@@ -270,7 +240,7 @@ func (a *application) set(ctx context.Context, args []string) error {
 		if !handled {
 			return domain.NewError(domain.CodeUnsupported, "no installed driver can set %s on %s", name, d.Name)
 		}
-		d, _ = findByID(devices, d.ID)
+		d, _ = domain.FindDevice(devices, d.ID)
 		property, ok := d.Properties[name]
 		if !ok {
 			return domain.NewError(domain.CodeUnsupported, "the driver did not verify %s after writing it", name)
@@ -285,56 +255,6 @@ func (a *application) set(ctx context.Context, args []string) error {
 		}
 		return a.render.Data(result)
 	})
-}
-
-// propertyInput converts a command-line value to JSON for capability,
-// validating it against the capability's accepted values or range.
-func propertyInput(capability domain.DeviceCapability, name, input string) (json.RawMessage, error) {
-	if len(capability.Values) > 0 && !slices.Contains(capability.Values, input) {
-		return nil, domain.NewError(domain.CodeUsage, "invalid %s value %q; accepted values: %s", name, input, strings.Join(capability.Values, ", "))
-	}
-	var value any = input
-	switch capability.Kind {
-	case domain.KindInteger:
-		parsed, err := strconv.ParseInt(input, 10, 64)
-		if err != nil {
-			return nil, domain.NewError(domain.CodeUsage, "%s requires an integer", name)
-		}
-		if err := validateRange(capability, name, float64(parsed)); err != nil {
-			return nil, err
-		}
-		value = parsed
-	case domain.KindNumber:
-		parsed, err := strconv.ParseFloat(input, 64)
-		if err != nil {
-			return nil, domain.NewError(domain.CodeUsage, "%s requires a number", name)
-		}
-		if err := validateRange(capability, name, parsed); err != nil {
-			return nil, err
-		}
-		value = parsed
-	}
-	return json.Marshal(value)
-}
-
-func validateRange(capability domain.DeviceCapability, name string, value float64) error {
-	if capability.Minimum != nil && value < *capability.Minimum {
-		return domain.NewError(domain.CodeUsage, "%s must be at least %v", name, *capability.Minimum)
-	}
-	if capability.Maximum != nil && value > *capability.Maximum {
-		return domain.NewError(domain.CodeUsage, "%s must be at most %v", name, *capability.Maximum)
-	}
-	if capability.Step != nil && *capability.Step > 0 {
-		base := 0.0
-		if capability.Minimum != nil {
-			base = *capability.Minimum
-		}
-		steps := (value - base) / *capability.Step
-		if math.Abs(steps-math.Round(steps)) > 1e-9 {
-			return domain.NewError(domain.CodeUsage, "%s must use increments of %v", name, *capability.Step)
-		}
-	}
-	return nil
 }
 
 // watch prints the property once, then again whenever its value changes.
@@ -360,7 +280,7 @@ func (a *application) watch(ctx context.Context, args []string) error {
 			result, err = a.readProperty(readCtx, devices, device, name)
 		} else {
 			err = a.withDevice(readCtx, query, func(all []domain.Device, d domain.Device) error {
-				if _, ok := bleAddress(d); ok {
+				if _, ok := d.BLEAddress(); ok {
 					reachedBLE = true
 				}
 				var readErr error
@@ -426,12 +346,12 @@ func (a *application) watchThroughDriver(ctx context.Context, query, name string
 		return false, err
 	}
 	// Polling reports the missing connection and waits for it.
-	if requireConnection(device, name, "watching") != nil {
+	if device.RequireConnection(name, "watching") != nil {
 		return false, nil
 	}
 	previous, event := "", "snapshot"
 	handled, err = a.drivers.Watch(ctx, devices, device.ID, name, func(updated []domain.Device) error {
-		d, ok := findByID(updated, device.ID)
+		d, ok := domain.FindDevice(updated, device.ID)
 		if !ok {
 			return nil
 		}

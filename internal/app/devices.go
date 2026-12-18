@@ -9,7 +9,6 @@ import (
 
 	"github.com/vladcuciureanu/betty/internal/domain"
 	"github.com/vladcuciureanu/betty/internal/hidbattery"
-	"github.com/vladcuciureanu/betty/internal/resolver"
 )
 
 const (
@@ -44,7 +43,7 @@ func (a *application) withDevice(ctx context.Context, query string, op func(devi
 		a.render.Debugf("listing known devices failed (%v); scanning instead", err)
 	} else {
 		devices = a.enrich(ctx, raw, "list")
-		d, resolveErr := resolver.Resolve(devices, query)
+		d, resolveErr := domain.Resolve(devices, query)
 		switch {
 		case resolveErr == nil:
 			opErr := op(devices, d)
@@ -63,7 +62,7 @@ func (a *application) withDevice(ctx context.Context, query string, op func(devi
 	if err != nil {
 		return err
 	}
-	d, err := resolver.Resolve(devices, query)
+	d, err := domain.Resolve(devices, query)
 	if err != nil {
 		return err
 	}
@@ -94,7 +93,7 @@ func (a *application) refresh(ctx context.Context, devices []domain.Device, d do
 	if err != nil {
 		return devices, d
 	}
-	current, ok := findByID(a.applyHIDBatteries(ctx, mergeDevices(raw)), d.ID)
+	current, ok := domain.FindDevice(a.applyHIDBatteries(ctx, domain.MergeDevices(raw)), d.ID)
 	if ok {
 		d.Paired, d.Connected, d.Properties = current.Paired, current.Connected, current.Properties
 		// Keep capabilities that drivers added when the device was resolved.
@@ -119,7 +118,7 @@ func (a *application) refresh(ctx context.Context, devices []domain.Device, d do
 // Merging must happen before enrichment, because merging keeps only the
 // first entry's properties.
 func (a *application) enrich(ctx context.Context, raw []domain.Device, purpose string) []domain.Device {
-	devices := a.applyHIDBatteries(ctx, mergeDevices(raw))
+	devices := a.applyHIDBatteries(ctx, domain.MergeDevices(raw))
 	if a.drivers != nil {
 		devices = a.drivers.InspectFor(ctx, devices, purpose)
 	}
@@ -182,7 +181,7 @@ func (a *application) discover(ctx context.Context, base []domain.Device, limit 
 	if fromBLE.err != nil {
 		a.render.Warn("BLE scan failed: %v", fromBLE.err)
 	}
-	return a.enrich(ctx, mergeDevices(base, fromOS.devices, fromBLE.devices), "scan"), nil
+	return a.enrich(ctx, domain.MergeDevices(base, fromOS.devices, fromBLE.devices), "scan"), nil
 }
 
 // scanBudget is how long a scan may run before ctx's deadline, leaving
@@ -208,100 +207,7 @@ func (a *application) applyHIDBatteries(ctx context.Context, devices []domain.De
 		a.render.Debugf("reading HID batteries failed: %v", err)
 		return devices
 	}
-	return hidbattery.Apply(devices, observations)
-}
-
-// mergeDevices combines device lists, in order. Two entries are the same
-// device when they share an ID or a 48-bit Bluetooth address on any
-// endpoint: a dual-mode device advertises over BLE with the same public
-// address it uses for Classic, so the OS entry and the BLE entry are one
-// device. Names are never used as identity. The result is never nil.
-func mergeDevices(sources ...[]domain.Device) []domain.Device {
-	merged := []domain.Device{}
-	for _, source := range sources {
-		for _, candidate := range source {
-			i := slices.IndexFunc(merged, func(d domain.Device) bool { return sameDevice(d, candidate) })
-			if i < 0 {
-				merged = append(merged, candidate)
-				continue
-			}
-			mergeInto(&merged[i], candidate)
-		}
-	}
-	return merged
-}
-
-func sameDevice(a, b domain.Device) bool {
-	if a.ID == b.ID {
-		return true
-	}
-	for _, left := range a.Endpoints {
-		address := resolver.NormalizeAddress(left.Address)
-		if address == "" {
-			continue
-		}
-		for _, right := range b.Endpoints {
-			if resolver.NormalizeAddress(right.Address) == address {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// mergeInto adds what candidate knows to d. The first source's ID and name
-// win, except that a real name replaces one that is only an address.
-func mergeInto(d *domain.Device, candidate domain.Device) {
-	for _, endpoint := range candidate.Endpoints {
-		if !slices.ContainsFunc(d.Endpoints, func(e domain.Endpoint) bool { return sameEndpoint(e, endpoint) }) {
-			d.Endpoints = append(d.Endpoints, endpoint)
-		}
-	}
-	if (d.Name == "" || resolver.NormalizeAddress(d.Name) != "") && candidate.Name != "" && resolver.NormalizeAddress(candidate.Name) == "" {
-		d.Name = candidate.Name
-	}
-	for _, service := range candidate.Services {
-		if !slices.Contains(d.Services, service) {
-			d.Services = append(d.Services, service)
-		}
-	}
-	if candidate.RSSI != nil {
-		d.RSSI = candidate.RSSI
-	}
-	if d.VendorID == nil && d.ProductID == nil {
-		d.VendorID, d.ProductID = candidate.VendorID, candidate.ProductID
-	}
-	if len(candidate.ManufacturerData) > 0 {
-		d.ManufacturerData = candidate.ManufacturerData
-	}
-	if len(candidate.ServiceData) > 0 {
-		d.ServiceData = candidate.ServiceData
-	}
-	if candidate.LastSeenAt != nil {
-		d.LastSeenAt = candidate.LastSeenAt
-	}
-	d.Paired = d.Paired || candidate.Paired
-	d.Connected = d.Connected || candidate.Connected
-}
-
-func sameEndpoint(a, b domain.Endpoint) bool {
-	if a.Transport != b.Transport {
-		return false
-	}
-	if address := resolver.NormalizeAddress(a.Address); address != "" {
-		return address == resolver.NormalizeAddress(b.Address)
-	}
-	return a.ID != "" && a.ID == b.ID
-}
-
-// bleAddress returns the address of d's BLE endpoint, which GATT needs.
-func bleAddress(d domain.Device) (string, bool) {
-	for _, e := range d.Endpoints {
-		if e.Transport == domain.TransportBLE && e.Address != "" {
-			return e.Address, true
-		}
-	}
-	return "", false
+	return domain.AttachBatteries(devices, hidbattery.Readings(observations))
 }
 
 // errNoBLEEndpoint is the cause of requireBLE's error.
@@ -309,18 +215,10 @@ var errNoBLEEndpoint = errors.New("no discoverable BLE endpoint")
 
 // requireBLE returns d's BLE address, or asks for a scan when d has none yet.
 func requireBLE(d domain.Device) (string, error) {
-	if address, ok := bleAddress(d); ok {
+	if address, ok := d.BLEAddress(); ok {
 		return address, nil
 	}
 	err := domain.NewError(domain.CodeUnsupported, "%s has no discoverable BLE endpoint; GATT needs one", d.Name)
 	err.Cause = errNoBLEEndpoint
 	return "", needsDiscovery(err)
-}
-
-func findByID(devices []domain.Device, id string) (domain.Device, bool) {
-	i := slices.IndexFunc(devices, func(d domain.Device) bool { return d.ID == id })
-	if i < 0 {
-		return domain.Device{}, false
-	}
-	return devices[i], true
 }

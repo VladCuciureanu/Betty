@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -428,8 +427,8 @@ func (a *application) watchDevices(ctx context.Context, emit func(any)) error {
 			if previous == nil {
 				emit(deviceEvent{Event: "snapshot", Devices: nonNil(devices)})
 			} else {
-				for _, event := range deviceChanges(previous, current) {
-					emit(event)
+				for _, change := range domain.DeviceChanges(previous, current) {
+					emit(deviceEvent{Event: change.Event, Device: &change.Device})
 				}
 			}
 			previous = current
@@ -440,49 +439,4 @@ func (a *application) watchDevices(ctx context.Context, emit func(any)) error {
 		case <-time.After(a.opts.interval):
 		}
 	}
-}
-
-// deviceChanges lists what changed between two polls, in device ID order.
-func deviceChanges(previous, current map[string]domain.Device) []deviceEvent {
-	var events []deviceEvent
-	add := func(event string, d domain.Device) { events = append(events, deviceEvent{Event: event, Device: &d}) }
-	ids := slices.Sorted(func(yield func(string) bool) {
-		for id := range previous {
-			if !yield(id) {
-				return
-			}
-		}
-		for id := range current {
-			if _, seen := previous[id]; !seen && !yield(id) {
-				return
-			}
-		}
-	})
-	for _, id := range ids {
-		before, was := previous[id]
-		after, is := current[id]
-		switch {
-		case !is:
-			add("removed", before)
-		case !was:
-			add("added", after)
-		default:
-			if !before.Paired && after.Paired {
-				add("paired", after)
-			}
-			if before.Paired && !after.Paired {
-				add("unpaired", after)
-			}
-			if !before.Connected && after.Connected {
-				add("connected", after)
-			}
-			if before.Connected && !after.Connected {
-				add("disconnected", after)
-			}
-			if before.Name != after.Name {
-				add("renamed", after)
-			}
-		}
-	}
-	return events
 }

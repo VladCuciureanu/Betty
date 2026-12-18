@@ -1,11 +1,8 @@
-// Package resolver selects the one device a user's query names.
-package resolver
+package domain
 
 import (
 	"slices"
 	"strings"
-
-	"github.com/vladcuciureanu/betty/internal/domain"
 )
 
 // Resolve returns the device that query names. Query may be, in order of
@@ -21,20 +18,20 @@ import (
 // The first step with a match decides. When that step matches more than one
 // device, Resolve reports device_ambiguous instead of choosing, unless every
 // other match is a known possible match of one paired or connected device.
-func Resolve(devices []domain.Device, query string) (domain.Device, error) {
+func Resolve(devices []Device, query string) (Device, error) {
 	query = strings.TrimSpace(query)
 	if query == "" {
-		return domain.Device{}, domain.NewError(domain.CodeUsage, "a device is required")
+		return Device{}, NewError(CodeUsage, "a device is required")
 	}
-	steps := []func(domain.Device) bool{
-		func(d domain.Device) bool { return d.ID == query },
-		func(d domain.Device) bool { return hasAddress(d, NormalizeAddress(query)) },
-		func(d domain.Device) bool { return d.Name == query },
-		func(d domain.Device) bool { return strings.EqualFold(d.Name, query) },
-		func(d domain.Device) bool { return strings.Contains(strings.ToLower(d.Name), strings.ToLower(query)) },
+	steps := []func(Device) bool{
+		func(d Device) bool { return d.ID == query },
+		func(d Device) bool { return hasAddress(d, NormalizeAddress(query)) },
+		func(d Device) bool { return d.Name == query },
+		func(d Device) bool { return strings.EqualFold(d.Name, query) },
+		func(d Device) bool { return strings.Contains(strings.ToLower(d.Name), strings.ToLower(query)) },
 	}
 	for _, matches := range steps {
-		var found []domain.Device
+		var found []Device
 		for _, d := range devices {
 			if matches(d) {
 				found = append(found, d)
@@ -47,10 +44,10 @@ func Resolve(devices []domain.Device, query string) (domain.Device, error) {
 			if preferred, ok := preferredRelated(found); ok {
 				return preferred, nil
 			}
-			return domain.Device{}, ambiguous(query, found)
+			return Device{}, ambiguous(query, found)
 		}
 	}
-	return domain.Device{}, domain.NewError(domain.CodeNotFound, "no device matches %q", query)
+	return Device{}, NewError(CodeNotFound, "no device matches %q", query)
 }
 
 // NormalizeAddress returns a 48-bit Bluetooth address in upper-case,
@@ -74,7 +71,7 @@ func NormalizeAddress(value string) string {
 	return b.String()
 }
 
-func hasAddress(d domain.Device, address string) bool {
+func hasAddress(d Device, address string) bool {
 	if address == "" {
 		return false
 	}
@@ -88,7 +85,7 @@ func hasAddress(d domain.Device, address string) bool {
 
 // preferredRelated returns the paired or connected match that every other
 // match names as a possible match of the same physical device.
-func preferredRelated(matches []domain.Device) (domain.Device, bool) {
+func preferredRelated(matches []Device) (Device, bool) {
 	for _, candidate := range matches {
 		if !candidate.Paired && !candidate.Connected {
 			continue
@@ -104,15 +101,15 @@ func preferredRelated(matches []domain.Device) (domain.Device, bool) {
 			return candidate, true
 		}
 	}
-	return domain.Device{}, false
+	return Device{}, false
 }
 
-func ambiguous(query string, matches []domain.Device) error {
-	details := domain.AmbiguityDetails{Query: query}
+func ambiguous(query string, matches []Device) error {
+	details := AmbiguityDetails{Query: query}
 	for _, d := range matches {
-		details.Matches = append(details.Matches, domain.Match{ID: d.ID, Name: d.Name, Paired: d.Paired, Connected: d.Connected})
+		details.Matches = append(details.Matches, Match{ID: d.ID, Name: d.Name, Paired: d.Paired, Connected: d.Connected})
 	}
-	e := domain.NewError(domain.CodeAmbiguous, "%d devices match %q; use a device ID or address", len(matches), query)
+	e := NewError(CodeAmbiguous, "%d devices match %q; use a device ID or address", len(matches), query)
 	e.Details = details
 	return e
 }

@@ -226,23 +226,3 @@ func TestServeSubscribesToDevices(t *testing.T) {
 	}
 	s.end()
 }
-
-func TestDeviceChangesNameEachChangeInIDOrder(t *testing.T) {
-	speaker := classicDevice("os:1", "Speaker", "AA:BB:CC:DD:EE:02")
-	connected := speaker
-	connected.Connected, connected.Name = true, "Kitchen"
-	keyboard := classicDevice("os:2", "Keyboard", "AA:BB:CC:DD:EE:03")
-	mouse := classicDevice("os:3", "Mouse", "AA:BB:CC:DD:EE:04")
-	events := deviceChanges(
-		map[string]domain.Device{speaker.ID: speaker, keyboard.ID: keyboard},
-		map[string]domain.Device{connected.ID: connected, mouse.ID: mouse},
-	)
-	var got []string
-	for _, e := range events {
-		got = append(got, e.Event+" "+e.Device.ID)
-	}
-	want := []string{"connected os:1", "renamed os:1", "removed os:2", "added os:3"}
-	if strings.Join(got, ", ") != strings.Join(want, ", ") {
-		t.Fatalf("events=%v", got)
-	}
-}

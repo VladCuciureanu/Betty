@@ -59,33 +59,3 @@ func retryable(code ErrorCode) bool {
 		return false
 	}
 }
-
-// ExitCode maps err to the process exit status. A nil error exits 0.
-func ExitCode(err error) int {
-	if err == nil {
-		return 0
-	}
-	switch AsError(err).Code {
-	case CodeUsage:
-		return 2
-	case CodeNotFound:
-		return 3
-	case CodeAmbiguous:
-		return 4
-	case CodeUnsupported, CodeDriverRequired:
-		return 5
-	case CodePermission:
-		return 6
-	case CodeUnavailable, CodeDisconnected:
-		return 7
-	case CodeAuthentication, CodeInteraction:
-		return 8
-	case CodeTimeout:
-		return 9
-	case CodeCanceled:
-		// The shell convention for termination by SIGINT.
-		return 130
-	default:
-		return 1
-	}
-}

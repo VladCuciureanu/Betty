@@ -1,6 +1,9 @@
 package hidbattery
 
-import "github.com/vladcuciureanu/betty/internal/sysprofiler"
+import (
+	"github.com/vladcuciureanu/betty/internal/domain"
+	"github.com/vladcuciureanu/betty/internal/sysprofiler"
+)
 
 // systemProfilerSource marks levels read from macOS's system_profiler.
 const systemProfilerSource = "macos-system-profiler"
@@ -12,12 +15,12 @@ const systemProfilerSource = "macos-system-profiler"
 func fillFromSystemProfiler(observations []Observation, report sysprofiler.Report) []Observation {
 	index := map[string]int{}
 	for i, o := range observations {
-		if address := normalizeAddress(o.Address); address != "" {
+		if address := domain.NormalizeAddress(o.Address); address != "" {
 			index[address] = i
 		}
 	}
 	for _, d := range report.Devices {
-		address := normalizeAddress(d.Address)
+		address := domain.NormalizeAddress(d.Address)
 		if address == "" {
 			continue
 		}

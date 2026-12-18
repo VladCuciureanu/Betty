@@ -157,7 +157,7 @@ func (a *application) fail(err error) int {
 	if err != nil {
 		a.render.Failure(err)
 	}
-	return domain.ExitCode(err)
+	return exitCode(err)
 }
 
 // classifyContextError turns a bare context error into a timeout or

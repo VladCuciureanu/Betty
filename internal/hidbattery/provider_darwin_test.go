@@ -5,6 +5,8 @@ package hidbattery
 import (
 	"context"
 	"testing"
+
+	"github.com/vladcuciureanu/betty/internal/domain"
 )
 
 func TestDarwinProviderReturnsValidObservations(t *testing.T) {
@@ -13,10 +15,10 @@ func TestDarwinProviderReturnsValidObservations(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, observation := range observations {
-		if normalizeAddress(observation.Address) == "" {
+		if domain.NormalizeAddress(observation.Address) == "" {
 			t.Errorf("invalid address in observation: %#v", observation)
 		}
-		if _, valid := observation.value(); !valid {
+		if !observation.Reading().Battery.Valid() {
 			t.Errorf("invalid level in observation: %#v", observation)
 		}
 	}
