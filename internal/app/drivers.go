@@ -6,16 +6,19 @@ import (
 	"github.com/vladcuciureanu/betty/internal/domain"
 )
 
-func (s *Service) drivers() (DriverRegistry, error) {
-	if s.ports.Registry == nil {
+// DriverAdmin installs, removes and checks drivers.
+type DriverAdmin struct{ registry DriverRegistry }
+
+func (a DriverAdmin) drivers() (DriverRegistry, error) {
+	if a.registry == nil {
 		return nil, domain.NewError(domain.CodeUnsupported, "optional drivers are unavailable")
 	}
-	return s.ports.Registry, nil
+	return a.registry, nil
 }
 
-// ListDrivers lists the installed drivers.
-func (s *Service) ListDrivers() ([]domain.Driver, error) {
-	drivers, err := s.drivers()
+// List lists the installed drivers.
+func (a DriverAdmin) List() ([]domain.Driver, error) {
+	drivers, err := a.drivers()
 	if err != nil {
 		return nil, err
 	}
@@ -23,55 +26,55 @@ func (s *Service) ListDrivers() ([]domain.Driver, error) {
 	return nonNil(items), err
 }
 
-// InstallDriver installs the driver executable at source.
-func (s *Service) InstallDriver(ctx context.Context, source string) (domain.Driver, error) {
-	drivers, err := s.drivers()
+// Install installs the driver executable at source.
+func (a DriverAdmin) Install(ctx context.Context, source string) (domain.Driver, error) {
+	drivers, err := a.drivers()
 	if err != nil {
 		return domain.Driver{}, err
 	}
 	return drivers.Install(ctx, source)
 }
 
-// UpgradeDriver replaces an installed driver with the executable at source.
-func (s *Service) UpgradeDriver(ctx context.Context, source string) (domain.Driver, error) {
-	drivers, err := s.drivers()
+// Upgrade replaces an installed driver with the executable at source.
+func (a DriverAdmin) Upgrade(ctx context.Context, source string) (domain.Driver, error) {
+	drivers, err := a.drivers()
 	if err != nil {
 		return domain.Driver{}, err
 	}
 	return drivers.Upgrade(ctx, source)
 }
 
-// RemoveDriver removes the installed driver id.
-func (s *Service) RemoveDriver(id string) error {
-	drivers, err := s.drivers()
+// Remove removes the installed driver id.
+func (a DriverAdmin) Remove(id string) error {
+	drivers, err := a.drivers()
 	if err != nil {
 		return err
 	}
 	return drivers.Remove(id)
 }
 
-// ExportDriverState copies the state of driver id to file.
-func (s *Service) ExportDriverState(id, file string) error {
-	drivers, err := s.drivers()
+// ExportState copies the state of driver id to file.
+func (a DriverAdmin) ExportState(id, file string) error {
+	drivers, err := a.drivers()
 	if err != nil {
 		return err
 	}
 	return drivers.ExportState(id, file)
 }
 
-// ImportDriverState replaces the state of driver id with file.
-func (s *Service) ImportDriverState(id, file string) error {
-	drivers, err := s.drivers()
+// ImportState replaces the state of driver id with file.
+func (a DriverAdmin) ImportState(id, file string) error {
+	drivers, err := a.drivers()
 	if err != nil {
 		return err
 	}
 	return drivers.ImportState(id, file)
 }
 
-// CheckDriver runs the conformance checks against a driver executable. It
+// Check runs the conformance checks against a driver executable. It
 // returns the results together with an error when any check failed.
-func (s *Service) CheckDriver(ctx context.Context, executable string) ([]domain.DriverCheck, error) {
-	drivers, err := s.drivers()
+func (a DriverAdmin) Check(ctx context.Context, executable string) ([]domain.DriverCheck, error) {
+	drivers, err := a.drivers()
 	if err != nil {
 		return nil, err
 	}

@@ -116,7 +116,7 @@ func (c *cli) gatt(ctx context.Context, args []string) error {
 	s := c.service
 	switch operation {
 	case "services":
-		services, err := s.GATTServices(ctx, device)
+		services, err := s.GATT.Services(ctx, device)
 		if err != nil {
 			return err
 		}
@@ -126,49 +126,49 @@ func (c *cli) gatt(ctx context.Context, args []string) error {
 		if len(rest) == 1 {
 			service = rest[0]
 		}
-		characteristics, err := s.GATTCharacteristics(ctx, device, service)
+		characteristics, err := s.GATT.Characteristics(ctx, device, service)
 		if err != nil {
 			return err
 		}
 		return c.render.Data(gattCharacteristicsView(characteristics))
 	case "descriptors":
-		descriptors, err := s.GATTDescriptors(ctx, device, rest[0])
+		descriptors, err := s.GATT.Descriptors(ctx, device, rest[0])
 		if err != nil {
 			return err
 		}
 		return c.render.Data(gattDescriptorsView(descriptors))
 	case "read-descriptor":
-		result, err := s.GATTReadDescriptor(ctx, device, rest[0], rest[1])
+		result, err := s.GATT.ReadDescriptor(ctx, device, rest[0], rest[1])
 		if err != nil {
 			return err
 		}
 		return c.render.Data(gattValueView(jsonapi.FromGATTValue(result)))
 	case "write-descriptor":
-		result, err := s.GATTWriteDescriptor(ctx, device, rest[0], rest[1], value)
+		result, err := s.GATT.WriteDescriptor(ctx, device, rest[0], rest[1], value)
 		if err != nil {
 			return err
 		}
 		return c.render.Data(gattWriteView(result))
 	case "mtu":
-		result, err := s.GATTMTUOf(ctx, device)
+		result, err := s.GATT.MTU(ctx, device)
 		if err != nil {
 			return err
 		}
 		return c.render.Data(gattMTUView(result))
 	case "read":
-		result, err := s.GATTRead(ctx, device, rest[0])
+		result, err := s.GATT.Read(ctx, device, rest[0])
 		if err != nil {
 			return err
 		}
 		return c.render.Data(gattValueView(jsonapi.FromGATTValue(result)))
 	case "write":
-		result, err := s.GATTWriteValue(ctx, device, rest[0], value, !c.opts.withoutResponse)
+		result, err := s.GATT.Write(ctx, device, rest[0], value, !c.opts.withoutResponse)
 		if err != nil {
 			return err
 		}
 		return c.render.Data(gattWriteView(result))
 	default: // watch
-		return s.GATTWatch(ctx, device, rest[0], func(v app.GATTValue) error {
+		return s.GATT.Watch(ctx, device, rest[0], func(v app.GATTValue) error {
 			return c.render.Data(gattValueView(jsonapi.FromGATTNotification(v)))
 		})
 	}
@@ -176,7 +176,7 @@ func (c *cli) gatt(ctx context.Context, args []string) error {
 
 func (c *cli) adapter(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		adapters, err := c.service.Adapters(ctx)
+		adapters, err := c.service.Adapters.List(ctx)
 		if err != nil {
 			return err
 		}
@@ -189,7 +189,7 @@ func (c *cli) adapter(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	state, err := c.service.SetAdapter(ctx, change)
+	state, err := c.service.Adapters.Set(ctx, change)
 	if err != nil {
 		return err
 	}
@@ -220,15 +220,15 @@ func (c *cli) driverCommand(ctx context.Context, args []string) error {
 	s := c.service
 	switch args[0] {
 	case "list":
-		items, err := s.ListDrivers()
+		items, err := s.Drivers.List()
 		if err != nil {
 			return err
 		}
 		return c.render.Data(driversView(items))
 	case "install", "upgrade":
-		install := s.InstallDriver
+		install := s.Drivers.Install
 		if args[0] == "upgrade" {
-			install = s.UpgradeDriver
+			install = s.Drivers.Upgrade
 		}
 		driver, err := install(ctx, args[1])
 		if e := domain.AsError(err); args[0] == "upgrade" && e != nil && e.Code == domain.CodeNotFound {
@@ -245,7 +245,7 @@ func (c *cli) driverCommand(ctx context.Context, args []string) error {
 		}
 		return c.render.Data(driverView(driver, action))
 	case "check":
-		results, err := s.CheckDriver(ctx, args[1])
+		results, err := s.Drivers.Check(ctx, args[1])
 		if results != nil {
 			if renderErr := c.render.Data(driverChecksView(results)); renderErr != nil {
 				return renderErr
@@ -253,17 +253,17 @@ func (c *cli) driverCommand(ctx context.Context, args []string) error {
 		}
 		return err
 	case "remove":
-		if err := s.RemoveDriver(args[1]); err != nil {
+		if err := s.Drivers.Remove(args[1]); err != nil {
 			return err
 		}
 		return c.render.Data(driverActionView(jsonapi.DriverAction{ID: args[1], Action: "remove"}))
 	case "export-state":
-		if err := s.ExportDriverState(args[1], args[2]); err != nil {
+		if err := s.Drivers.ExportState(args[1], args[2]); err != nil {
 			return err
 		}
 		return c.render.Data(driverActionView(jsonapi.DriverAction{ID: args[1], Action: "export-state", File: args[2]}))
 	default: // import-state
-		if err := s.ImportDriverState(args[1], args[2]); err != nil {
+		if err := s.Drivers.ImportState(args[1], args[2]); err != nil {
 			return err
 		}
 		return c.render.Data(driverActionView(jsonapi.DriverAction{ID: args[1], Action: "import-state", File: args[2]}))

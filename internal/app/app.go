@@ -127,16 +127,26 @@ type Ports struct {
 	Registry  DriverRegistry
 }
 
-// Service runs Betty's use cases. One Service may serve concurrent
-// requests, as bt serve does.
+// Service runs Betty's use cases. Its own methods are the device use cases
+// (list, scan, pair, connect, properties, watch), around the one way
+// Betty finds a device; GATT, Drivers and Adapters hold the rest. One
+// Service may serve concurrent requests, as bt serve does.
 type Service struct {
+	GATT     GATTCases
+	Drivers  DriverAdmin
+	Adapters AdapterAdmin
+
 	ports Ports
 	// scans lets one scan run at a time, across concurrent requests.
 	scans chan struct{}
 }
 
 func New(ports Ports) *Service {
-	return &Service{ports: ports, scans: make(chan struct{}, 1)}
+	s := &Service{ports: ports, scans: make(chan struct{}, 1)}
+	s.GATT = GATTCases{devices: s, gatt: ports.GATT}
+	s.Drivers = DriverAdmin{registry: ports.Registry}
+	s.Adapters = AdapterAdmin{control: ports.Adapters}
+	return s
 }
 
 // Capabilities reports which operations the platform supports.
