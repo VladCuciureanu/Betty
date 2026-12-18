@@ -32,7 +32,7 @@ func hidTest(t *testing.T) (*Manager, *fakeHIDHost, *hostSession, protocol.Manif
 	t.Helper()
 	m := NewAt(t.TempDir())
 	host := &fakeHIDHost{}
-	m.SetHIDHost(host)
+	m.UseHosts(Hosts{HID: host})
 	session := newHostSession([]protocol.Device{
 		{ID: "pad", Endpoints: []protocol.Endpoint{{ID: "02:AB:CD:EF:01:04", Transport: "os", Address: "02:AB:CD:EF:01:04"}}},
 		{ID: "nameless"},

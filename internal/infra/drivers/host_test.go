@@ -8,8 +8,7 @@ import (
 
 func TestRequestsListEveryChannelTheHostsCannotOpen(t *testing.T) {
 	m := New()
-	m.SetHost(UnsupportedHost{})
-	m.SetHIDHost(UnsupportedHIDHost{})
+	m.UseHosts(Hosts{L2CAP: UnsupportedHost{}, HID: UnsupportedHIDHost{}})
 	got := map[string]bool{}
 	for _, u := range m.hostInfo().Unavailable {
 		got[u.Channel] = u.Reason != ""

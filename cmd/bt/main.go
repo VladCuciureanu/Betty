@@ -50,10 +50,7 @@ func connect(setup cli.Setup) (*app.Service, func(), error) {
 		return nil, nil, err
 	}
 	manager := drivers.New()
-	manager.SetHost(l2capHost)
-	manager.SetRFCOMMHost(rfcommHost)
-	manager.SetGATTHost(client.DriverHost())
-	manager.SetHIDHost(hid.New())
+	manager.UseHosts(drivers.Hosts{L2CAP: l2capHost, RFCOMM: rfcommHost, GATT: client.DriverHost(), HID: hid.New()})
 	// One process per driver serves the whole command.
 	manager.SetReuse(true)
 	manager.OnDriverError = func(ctx context.Context, id, during string, err error) {

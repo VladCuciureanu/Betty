@@ -34,20 +34,6 @@ const (
 	channelCloseTimeout = 2 * time.Second
 )
 
-func (m *Manager) inspectBudget() time.Duration {
-	if m.inspectTimeout > 0 {
-		return m.inspectTimeout
-	}
-	return defaultInspectTimeout
-}
-
-func (m *Manager) exitBudget() time.Duration {
-	if m.exitGrace > 0 {
-		return m.exitGrace
-	}
-	return defaultExitGrace
-}
-
 // call runs one request against a driver process. A positive timeout bounds
 // this driver alone; the caller's context still bounds the whole command.
 func (m *Manager) call(ctx context.Context, item protocol.Manifest, request protocol.Request, timeout time.Duration) (protocol.Response, error) {
@@ -70,83 +56,9 @@ func (m *Manager) call(ctx context.Context, item protocol.Manifest, request prot
 	return response, err
 }
 
-// driverProcess is a running driver. Without reuse it serves one request;
-// with reuse it serves every request of the command until Close.
-type driverProcess struct {
-	cmd     *exec.Cmd
-	stdin   io.WriteCloser
-	encoder *json.Encoder
-	reader  *bufio.Reader
-	log     *lineLog
-	exited  chan error // receives Wait's result once
-}
-
+// start runs the driver item.
 func (m *Manager) start(item protocol.Manifest) (*driverProcess, error) {
-	// Not CommandContext: a reused process outlives each request's context.
-	// exchange kills it when a request's context ends.
-	cmd := exec.Command(m.driverPath(item.ID))
-	// Without a log, stderr is left nil (the null device) rather than
-	// io.Discard, so no copy goroutine runs at all. With one, WaitDelay stops
-	// a pipe inherited by a grandchild from keeping Wait blocked.
-	cmd.WaitDelay = m.exitBudget()
-	p := &driverProcess{cmd: cmd, exited: make(chan error, 1)}
-	if m.OnDriverLog != nil {
-		p.log = newLineLog(func(line string) { m.OnDriverLog(item.ID, line) })
-		cmd.Stderr = p.log
-	}
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return nil, err
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, err
-	}
-	if err := cmd.Start(); err != nil {
-		return nil, domain.NewError(domain.CodeInternal, "start driver %s: %v", item.ID, err)
-	}
-	go func() { p.exited <- cmd.Wait() }()
-	p.stdin, p.encoder, p.reader = stdin, json.NewEncoder(stdin), bufio.NewReader(stdout)
-	return p, nil
-}
-
-// stop asks the driver to exit by closing its input, kills it if it doesn't
-// exit within grace, and returns its exit error.
-func (p *driverProcess) stop(grace time.Duration) error {
-	_ = p.stdin.Close()
-	var err error
-	select {
-	case err = <-p.exited:
-	case <-time.After(grace):
-		_ = p.cmd.Process.Kill()
-		<-p.exited
-	}
-	if p.log != nil {
-		p.log.flush()
-	}
-	return err
-}
-
-func (p *driverProcess) kill() {
-	_ = p.cmd.Process.Kill()
-	_ = p.stop(0)
-}
-
-// SetReuse makes the manager keep each driver's process for later requests
-// until Close, instead of starting one per request. Every official driver
-// serves requests until its input ends, as the protocol requires.
-func (m *Manager) SetReuse(reuse bool) { m.reuse = reuse }
-
-// Close stops every driver process kept for reuse, and any that is serving a
-// request when that request ends.
-func (m *Manager) Close() {
-	m.procsMu.Lock()
-	procs := m.procs
-	m.procs, m.closed = nil, true
-	m.procsMu.Unlock()
-	for _, p := range procs {
-		_ = p.stop(m.exitBudget())
-	}
+	return m.pool.start(item.ID, m.driverPath(item.ID))
 }
 
 func (m *Manager) exchange(ctx context.Context, item protocol.Manifest, request protocol.Request) (protocol.Response, error) {
@@ -168,12 +80,7 @@ func (m *Manager) exchange(ctx context.Context, item protocol.Manifest, request 
 		return checkResponse(item, response)
 	}
 	for attempt := 0; ; attempt++ {
-		// A process serves one request at a time, so it leaves the pool
-		// while it does; a concurrent request starts its own.
-		m.procsMu.Lock()
-		p := m.procs[item.ID]
-		delete(m.procs, item.ID)
-		m.procsMu.Unlock()
+		p := m.checkOut(item.ID)
 		fresh := p == nil
 		if fresh {
 			var err error
@@ -193,23 +100,6 @@ func (m *Manager) exchange(ctx context.Context, item protocol.Manifest, request 
 		}
 		m.checkIn(item.ID, p)
 		return checkResponse(item, response)
-	}
-}
-
-// checkIn returns a process to the pool after a request. A spare one,
-// started for a concurrent request, or one returned after Close, is stopped.
-func (m *Manager) checkIn(id string, p *driverProcess) {
-	m.procsMu.Lock()
-	keep := !m.closed && m.procs[id] == nil
-	if keep {
-		if m.procs == nil {
-			m.procs = map[string]*driverProcess{}
-		}
-		m.procs[id] = p
-	}
-	m.procsMu.Unlock()
-	if !keep {
-		go p.stop(m.exitBudget())
 	}
 }
 
