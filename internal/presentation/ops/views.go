@@ -1,4 +1,4 @@
-package cli
+package ops
 
 import (
 	"cmp"
@@ -22,6 +22,7 @@ type view[T any] struct {
 
 func (v view[T]) MarshalJSON() ([]byte, error) { return json.Marshal(v.data) }
 func (v view[T]) WriteHuman(w io.Writer) error { return v.human(w) }
+func (v view[T]) JSON() any                    { return v.data }
 
 func withHuman[T any](data T, human func(io.Writer) error) view[T] {
 	return view[T]{data: data, human: human}
@@ -34,19 +35,11 @@ func line(text string) func(io.Writer) error {
 	}
 }
 
-type versionView struct{ jsonapi.Version }
-
-func (v versionView) WriteHuman(w io.Writer) error { return line("bt " + v.Version.Version)(w) }
-
-type helpView struct{ jsonapi.Help }
-
-func (v helpView) WriteHuman(w io.Writer) error { return line(v.Text)(w) }
-
-func devicesView(devices []domain.Device) view[[]jsonapi.Device] {
+func devicesView(devices []domain.Device) Result {
 	return withHuman(jsonapi.FromDevices(devices), func(w io.Writer) error { return writeDevices(w, devices) })
 }
 
-func deviceView(d domain.Device) view[jsonapi.Device] {
+func deviceView(d domain.Device) Result {
 	return withHuman(jsonapi.FromDevice(d), func(w io.Writer) error { return writeDevice(w, d) })
 }
 
@@ -60,7 +53,7 @@ func writeDevices(w io.Writer, devices []domain.Device) error {
 		if d.RSSI != nil {
 			rssi = fmt.Sprintf("  %d dBm", *d.RSSI)
 		}
-		if _, err := fmt.Fprintf(w, "%s%s%s\n  %s\n", d.Name, deviceState(d.Paired, d.Connected), rssi, d.ID); err != nil {
+		if _, err := fmt.Fprintf(w, "%s%s%s\n  %s\n", d.Name, DeviceState(d.Paired, d.Connected), rssi, d.ID); err != nil {
 			return err
 		}
 	}
@@ -116,7 +109,7 @@ func writeDevice(w io.Writer, d domain.Device) error {
 	return nil
 }
 
-func deviceState(paired, connected bool) string {
+func DeviceState(paired, connected bool) string {
 	switch {
 	case connected:
 		return "  connected"
@@ -127,7 +120,7 @@ func deviceState(paired, connected bool) string {
 	}
 }
 
-func mutationView(m app.Mutation) view[jsonapi.Mutation] {
+func mutationView(m app.Mutation) Result {
 	return withHuman(jsonapi.FromMutation(m), func(w io.Writer) error {
 		past := map[string]string{"pair": "Paired", "unpair": "Unpaired", "connect": "Connected", "disconnect": "Disconnected"}[m.Action]
 		if !m.Changed {
@@ -151,7 +144,7 @@ func propertyText(p domain.Property) string {
 	return text
 }
 
-func propertyView(result jsonapi.PropertyResult, p domain.Property) view[jsonapi.PropertyResult] {
+func propertyView(result jsonapi.PropertyResult, p domain.Property) Result {
 	return withHuman(result, func(w io.Writer) error {
 		text := propertyText(p)
 		if p.Correlated {
@@ -162,7 +155,7 @@ func propertyView(result jsonapi.PropertyResult, p domain.Property) view[jsonapi
 	})
 }
 
-func propertyEntriesView(outcomes []app.PropertyOutcome) view[[]jsonapi.PropertyEntry] {
+func propertyEntriesView(outcomes []app.PropertyOutcome) Result {
 	return withHuman(jsonapi.FromPropertyOutcomes(outcomes), func(w io.Writer) error {
 		for _, outcome := range outcomes {
 			text := propertyText(outcome.Property)
@@ -177,11 +170,11 @@ func propertyEntriesView(outcomes []app.PropertyOutcome) view[[]jsonapi.Property
 	})
 }
 
-func gattValueView(v jsonapi.GATTValue) view[jsonapi.GATTValue] {
+func gattValueView(v jsonapi.GATTValue) Result {
 	return withHuman(v, line(v.Value))
 }
 
-func gattWriteView(r app.GATTWrite) view[jsonapi.GATTWrite] {
+func gattWriteView(r app.GATTWrite) Result {
 	return withHuman(jsonapi.FromGATTWrite(r), func(w io.Writer) error {
 		mode := "with response"
 		if !r.WithResponse {
@@ -192,14 +185,14 @@ func gattWriteView(r app.GATTWrite) view[jsonapi.GATTWrite] {
 	})
 }
 
-func gattMTUView(m app.GATTMTU) view[jsonapi.GATTMTU] {
+func gattMTUView(m app.GATTMTU) Result {
 	return withHuman(jsonapi.FromGATTMTU(m), func(w io.Writer) error {
 		_, err := fmt.Fprintf(w, "ATT MTU %d (%d-byte values per write without response)\n", m.MTU, m.MTU-3)
 		return err
 	})
 }
 
-func adaptersView(adapters []domain.Adapter) view[[]jsonapi.Adapter] {
+func adaptersView(adapters []domain.Adapter) Result {
 	return withHuman(jsonapi.FromAdapters(adapters), func(w io.Writer) error {
 		for _, adapter := range adapters {
 			if err := writeAdapter(w, adapter); err != nil {
@@ -210,7 +203,7 @@ func adaptersView(adapters []domain.Adapter) view[[]jsonapi.Adapter] {
 	})
 }
 
-func adapterView(adapter domain.Adapter) view[jsonapi.Adapter] {
+func adapterView(adapter domain.Adapter) Result {
 	return withHuman(jsonapi.FromAdapter(adapter), func(w io.Writer) error { return writeAdapter(w, adapter) })
 }
 
@@ -241,7 +234,7 @@ func writeAdapter(w io.Writer, adapter domain.Adapter) error {
 	return err
 }
 
-func driverActionView(action jsonapi.DriverAction) view[jsonapi.DriverAction] {
+func driverActionView(action jsonapi.DriverAction) Result {
 	return withHuman(action, func(w io.Writer) error {
 		var err error
 		switch action.Action {
@@ -256,7 +249,7 @@ func driverActionView(action jsonapi.DriverAction) view[jsonapi.DriverAction] {
 	})
 }
 
-func driverChecksView(checks []domain.DriverCheck) view[[]jsonapi.DriverCheck] {
+func driverChecksView(checks []domain.DriverCheck) Result {
 	return withHuman(jsonapi.FromDriverChecks(checks), func(w io.Writer) error {
 		for _, result := range checks {
 			mark := "ok  "
@@ -275,7 +268,7 @@ func driverChecksView(checks []domain.DriverCheck) view[[]jsonapi.DriverCheck] {
 	})
 }
 
-func capabilitiesView(c domain.Capabilities) view[jsonapi.Capabilities] {
+func capabilitiesView(c domain.Capabilities) Result {
 	return withHuman(jsonapi.FromCapabilities(c), func(w io.Writer) error {
 		for _, row := range []struct {
 			name    string
@@ -289,7 +282,7 @@ func capabilitiesView(c domain.Capabilities) view[jsonapi.Capabilities] {
 	})
 }
 
-func gattServicesView(services []domain.GATTService) view[[]jsonapi.GATTService] {
+func gattServicesView(services []domain.GATTService) Result {
 	return withHuman(jsonapi.FromGATTServices(services), func(w io.Writer) error {
 		for _, s := range services {
 			if _, err := fmt.Fprintln(w, s.UUID); err != nil {
@@ -300,7 +293,7 @@ func gattServicesView(services []domain.GATTService) view[[]jsonapi.GATTService]
 	})
 }
 
-func gattCharacteristicsView(characteristics []domain.GATTCharacteristic) view[[]jsonapi.GATTCharacteristic] {
+func gattCharacteristicsView(characteristics []domain.GATTCharacteristic) Result {
 	return withHuman(jsonapi.FromGATTCharacteristics(characteristics), func(w io.Writer) error {
 		for _, c := range characteristics {
 			if _, err := fmt.Fprintf(w, "%s  (service %s)\n", c.UUID, c.ServiceUUID); err != nil {
@@ -311,7 +304,7 @@ func gattCharacteristicsView(characteristics []domain.GATTCharacteristic) view[[
 	})
 }
 
-func gattDescriptorsView(descriptors []domain.GATTDescriptor) view[[]jsonapi.GATTDescriptor] {
+func gattDescriptorsView(descriptors []domain.GATTDescriptor) Result {
 	return withHuman(jsonapi.FromGATTDescriptors(descriptors), func(w io.Writer) error {
 		for _, d := range descriptors {
 			if _, err := fmt.Fprintf(w, "%s  (characteristic %s)\n", d.UUID, d.CharacteristicUUID); err != nil {
@@ -322,7 +315,7 @@ func gattDescriptorsView(descriptors []domain.GATTDescriptor) view[[]jsonapi.GAT
 	})
 }
 
-func driversView(drivers []domain.Driver) view[[]jsonapi.Driver] {
+func driversView(drivers []domain.Driver) Result {
 	return withHuman(jsonapi.FromDrivers(drivers), func(w io.Writer) error {
 		if len(drivers) == 0 {
 			return line("No drivers are installed")(w)
@@ -337,7 +330,7 @@ func driversView(drivers []domain.Driver) view[[]jsonapi.Driver] {
 }
 
 // driverView is a driver just installed or upgraded.
-func driverView(d domain.Driver, action string) view[jsonapi.Driver] {
+func driverView(d domain.Driver, action string) Result {
 	return withHuman(jsonapi.FromDriver(d), func(w io.Writer) error {
 		if _, err := fmt.Fprintf(w, "%s driver %s\n", action, d.ID); err != nil {
 			return err

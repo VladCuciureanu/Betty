@@ -2,275 +2,172 @@ package cli
 
 import (
 	"context"
+	"fmt"
+	"io"
+	"strings"
 
-	"github.com/vladcuciureanu/betty/internal/app"
 	"github.com/vladcuciureanu/betty/internal/domain"
-	"github.com/vladcuciureanu/betty/internal/presentation/input"
 	"github.com/vladcuciureanu/betty/internal/presentation/jsonapi"
+	"github.com/vladcuciureanu/betty/internal/presentation/ops"
 	"github.com/vladcuciureanu/betty/internal/presentation/serve"
 )
 
-func (c *cli) scan(ctx context.Context, _ []string) error {
-	devices, err := c.service.Scan(ctx)
-	if err != nil {
-		return err
+type versionView struct{ jsonapi.Version }
+
+func (v versionView) WriteHuman(w io.Writer) error {
+	_, err := fmt.Fprintln(w, "bt "+v.Version.Version)
+	return err
+}
+
+type helpView struct{ jsonapi.Help }
+
+func (v helpView) WriteHuman(w io.Writer) error {
+	_, err := fmt.Fprintln(w, v.Text)
+	return err
+}
+
+// flagUsage shows the flags an operation takes, after its parameters.
+var flagUsage = map[string]string{"watch": " [--interval 2s]", "gatt.write": " [--without-response]"}
+
+// opUsage is how the command line spells op and its parameters.
+func opUsage(op *ops.Op) string {
+	words := []string{}
+	params := op.Params
+	switch group := op.Group(); {
+	case group == "gatt":
+		// The device comes before the operation: bt gatt <device> read.
+		words = append(words, group, params[0].Usage, op.Word())
+		params = params[1:]
+	case group != "":
+		words = append(words, group, op.Word())
+	default:
+		words = append(words, op.Name)
 	}
-	return c.render.Data(devicesView(devices))
-}
-
-func (c *cli) list(ctx context.Context, _ []string) error {
-	devices, err := c.service.List(ctx)
-	if err != nil {
-		return err
+	for _, p := range params {
+		words = append(words, p.Usage)
 	}
-	return c.render.Data(devicesView(devices))
+	return strings.Join(words, " ") + flagUsage[op.Name]
 }
 
-func (c *cli) inspect(ctx context.Context, args []string) error {
-	d, err := c.service.Inspect(ctx, args[0])
-	if err != nil {
-		return err
+// opCommand is the command that runs the operation name, its arguments in
+// the operation's order. usage replaces the generated usage when not "".
+func opCommand(name, usage string) command {
+	op := ops.Find(name)
+	if op == nil {
+		panic("cli: no operation " + name)
 	}
-	return c.render.Data(deviceView(d))
+	if usage == "" {
+		usage = opUsage(op)
+	}
+	return command{name: name, usage: usage, summary: op.Summary, maxArgs: -1, resolve: func(args []string) (*ops.Op, []string, error) {
+		return op, args, nil
+	}}
 }
 
-func (c *cli) capabilities(context.Context, []string) error {
-	return c.render.Data(capabilitiesView(c.service.Capabilities()))
-}
-
-// mutation returns the command that changes pairing or connection state.
-func mutation(change func(*app.Service, context.Context, string) (app.Mutation, error)) func(*cli, context.Context, []string) error {
-	return func(c *cli, ctx context.Context, args []string) error {
-		result, err := change(c.service, ctx, args[0])
-		if err != nil {
-			return err
+// groupCommand is the command whose first word, after the device for gatt,
+// names one of group's operations. Its help lists them.
+func groupCommand(group, summary, notes string) command {
+	operations := ops.InGroup(group)
+	words := make([]string, len(operations))
+	var help strings.Builder
+	help.WriteString("Subcommands:\n")
+	for i, op := range operations {
+		words[i] = op.Word()
+		usage := "bt " + opUsage(op)
+		if len(usage) > 50 {
+			fmt.Fprintf(&help, "  %s\n  %-50s %s\n", usage, "", op.Summary)
+		} else {
+			fmt.Fprintf(&help, "  %-50s %s\n", usage, op.Summary)
 		}
-		return c.render.Data(mutationView(result))
 	}
-}
-
-func (c *cli) get(ctx context.Context, args []string) error {
-	if c.opts.all {
-		outcomes, err := c.service.GetPropertyAll(ctx, args[0])
-		if err != nil {
-			return err
-		}
-		for i := range outcomes {
-			if outcomes[i].Err != nil {
-				outcomes[i].Err = domain.AsError(input.WithDeadlineHint(outcomes[i].Err, timeoutHint))
+	help.WriteString("\n" + notes)
+	usage := group + " " + strings.Join(words, "|") + " ..."
+	if group == "gatt" {
+		usage = group + " <device> " + strings.Join(words, "|") + " ..."
+	}
+	unknown := func(word string) error {
+		return domain.NewError(domain.CodeUsage, "unknown %s operation %q; use %s, or %s", group, word, strings.Join(words[:len(words)-1], ", "), words[len(words)-1])
+	}
+	find := func(word string) *ops.Op {
+		for _, op := range operations {
+			if op.Word() == word {
+				return op
 			}
 		}
-		return c.render.Data(propertyEntriesView(outcomes))
+		return nil
 	}
-	result, err := c.service.GetProperty(ctx, args[0], args[1])
-	if err != nil {
-		return err
-	}
-	return c.render.Data(propertyView(jsonapi.FromPropertyValue(result), result.Property))
-}
-
-func (c *cli) set(ctx context.Context, args []string) error {
-	result, err := c.service.SetProperty(ctx, args[0], args[1], args[2])
-	if err != nil {
-		return err
-	}
-	return c.render.Data(propertyView(jsonapi.FromSetProperty(result), result.Property))
-}
-
-func (c *cli) watch(ctx context.Context, args []string) error {
-	options := app.WatchOptions{Interval: c.opts.interval, ReadTimeout: c.opts.timeout}
-	return c.service.WatchProperty(ctx, args[0], args[1], options, func(event app.PropertyEvent) error {
-		return c.render.Data(propertyView(jsonapi.FromPropertyEvent(event), event.Property))
-	})
-}
-
-func (c *cli) gatt(ctx context.Context, args []string) error {
-	device, operation, rest := args[0], args[1], args[2:]
-	usage := map[string]string{
-		"services":         "gatt <device> services",
-		"characteristics":  "gatt <device> characteristics [service-uuid]",
-		"read":             "gatt <device> read [service-uuid/]<characteristic-uuid>",
-		"write":            "gatt <device> write [service-uuid/]<characteristic-uuid> <hex> [--without-response]",
-		"watch":            "gatt <device> watch [service-uuid/]<characteristic-uuid>",
-		"mtu":              "gatt <device> mtu",
-		"descriptors":      "gatt <device> descriptors [service-uuid/]<characteristic-uuid>",
-		"read-descriptor":  "gatt <device> read-descriptor [service-uuid/]<characteristic-uuid> <descriptor-uuid>",
-		"write-descriptor": "gatt <device> write-descriptor [service-uuid/]<characteristic-uuid> <descriptor-uuid> <hex>",
-	}
-	wantArgs := map[string][2]int{"services": {0, 0}, "characteristics": {0, 1}, "read": {1, 1}, "write": {2, 2}, "watch": {1, 1}, "mtu": {0, 0},
-		"descriptors": {1, 1}, "read-descriptor": {2, 2}, "write-descriptor": {3, 3}}
-	limits, ok := wantArgs[operation]
-	if !ok {
-		return domain.NewError(domain.CodeUsage, "unknown gatt operation %q; use services, characteristics, read, write, watch, mtu, descriptors, read-descriptor, or write-descriptor", operation)
-	}
-	if len(rest) < limits[0] || len(rest) > limits[1] {
-		return domain.NewError(domain.CodeUsage, "usage: bt %s", usage[operation])
-	}
-	var value []byte
-	if operation == "write" || operation == "write-descriptor" {
-		var err error
-		if value, err = input.Hex(rest[len(rest)-1]); err != nil {
-			return err
-		}
-	}
-	s := c.service
-	switch operation {
-	case "services":
-		services, err := s.GATT.Services(ctx, device)
-		if err != nil {
-			return err
-		}
-		return c.render.Data(gattServicesView(services))
-	case "characteristics":
-		service := ""
-		if len(rest) == 1 {
-			service = rest[0]
-		}
-		characteristics, err := s.GATT.Characteristics(ctx, device, service)
-		if err != nil {
-			return err
-		}
-		return c.render.Data(gattCharacteristicsView(characteristics))
-	case "descriptors":
-		descriptors, err := s.GATT.Descriptors(ctx, device, rest[0])
-		if err != nil {
-			return err
-		}
-		return c.render.Data(gattDescriptorsView(descriptors))
-	case "read-descriptor":
-		result, err := s.GATT.ReadDescriptor(ctx, device, rest[0], rest[1])
-		if err != nil {
-			return err
-		}
-		return c.render.Data(gattValueView(jsonapi.FromGATTValue(result)))
-	case "write-descriptor":
-		result, err := s.GATT.WriteDescriptor(ctx, device, rest[0], rest[1], value)
-		if err != nil {
-			return err
-		}
-		return c.render.Data(gattWriteView(result))
-	case "mtu":
-		result, err := s.GATT.MTU(ctx, device)
-		if err != nil {
-			return err
-		}
-		return c.render.Data(gattMTUView(result))
-	case "read":
-		result, err := s.GATT.Read(ctx, device, rest[0])
-		if err != nil {
-			return err
-		}
-		return c.render.Data(gattValueView(jsonapi.FromGATTValue(result)))
-	case "write":
-		result, err := s.GATT.Write(ctx, device, rest[0], value, !c.opts.withoutResponse)
-		if err != nil {
-			return err
-		}
-		return c.render.Data(gattWriteView(result))
-	default: // watch
-		return s.GATT.Watch(ctx, device, rest[0], func(v app.GATTValue) error {
-			return c.render.Data(gattValueView(jsonapi.FromGATTNotification(v)))
-		})
-	}
-}
-
-func (c *cli) adapter(ctx context.Context, args []string) error {
-	if len(args) == 0 {
-		adapters, err := c.service.Adapters.List(ctx)
-		if err != nil {
-			return err
-		}
-		return c.render.Data(adaptersView(adapters))
-	}
-	if len(args) != 2 {
-		return domain.NewError(domain.CodeUsage, "usage: bt adapter [power on|off | discoverable on|off | name <name>]")
-	}
-	change, err := input.AdapterChange(args[0], args[1])
-	if err != nil {
-		return err
-	}
-	state, err := c.service.Adapters.Set(ctx, change)
-	if err != nil {
-		return err
-	}
-	return c.render.Data(adapterView(state))
-}
-
-func (c *cli) driverCommand(ctx context.Context, args []string) error {
-	if len(args) == 0 {
-		args = []string{"list"}
-	}
-	usage := map[string]string{
-		"list":         "driver list",
-		"install":      "driver install <executable>",
-		"remove":       "driver remove <id>",
-		"export-state": "driver export-state <id> <file>",
-		"import-state": "driver import-state <id> <file>",
-		"check":        "driver check <executable>",
-		"upgrade":      "driver upgrade <executable>",
-	}
-	wantArgs := map[string]int{"list": 0, "install": 1, "upgrade": 1, "remove": 1, "export-state": 2, "import-state": 2, "check": 1}
-	want, ok := wantArgs[args[0]]
-	if !ok {
-		return domain.NewError(domain.CodeUsage, "unknown driver operation %q; use list, install, upgrade, remove, export-state, import-state, or check", args[0])
-	}
-	if len(args)-1 != want {
-		return domain.NewError(domain.CodeUsage, "usage: bt %s", usage[args[0]])
-	}
-	s := c.service
-	switch args[0] {
-	case "list":
-		items, err := s.Drivers.List()
-		if err != nil {
-			return err
-		}
-		return c.render.Data(driversView(items))
-	case "install", "upgrade":
-		install := s.Drivers.Install
-		if args[0] == "upgrade" {
-			install = s.Drivers.Upgrade
-		}
-		driver, err := install(ctx, args[1])
-		if e := domain.AsError(err); args[0] == "upgrade" && e != nil && e.Code == domain.CodeNotFound {
-			hinted := *e
-			hinted.Message += "; use bt driver install"
-			return &hinted
-		}
-		if err != nil {
-			return err
-		}
-		action := "Installed"
-		if args[0] == "upgrade" {
-			action = "Upgraded"
-		}
-		return c.render.Data(driverView(driver, action))
-	case "check":
-		results, err := s.Drivers.Check(ctx, args[1])
-		if results != nil {
-			if renderErr := c.render.Data(driverChecksView(results)); renderErr != nil {
-				return renderErr
+	return command{name: group, usage: usage, summary: summary, details: help.String(), maxArgs: -1, resolve: func(args []string) (*ops.Op, []string, error) {
+		if group == "gatt" {
+			if len(args) < 2 {
+				return nil, nil, domain.NewError(domain.CodeUsage, "usage: bt %s", usage)
 			}
+			op := find(args[1])
+			if op == nil {
+				return nil, nil, unknown(args[1])
+			}
+			return op, append([]string{args[0]}, args[2:]...), nil
 		}
-		return err
-	case "remove":
-		if err := s.Drivers.Remove(args[1]); err != nil {
-			return err
+		if len(args) == 0 {
+			// bt driver lists the drivers.
+			return operations[0], nil, nil
 		}
-		return c.render.Data(driverActionView(jsonapi.DriverAction{ID: args[1], Action: "remove"}))
-	case "export-state":
-		if err := s.Drivers.ExportState(args[1], args[2]); err != nil {
-			return err
+		op := find(args[0])
+		if op == nil {
+			return nil, nil, unknown(args[0])
 		}
-		return c.render.Data(driverActionView(jsonapi.DriverAction{ID: args[1], Action: "export-state", File: args[2]}))
-	default: // import-state
-		if err := s.Drivers.ImportState(args[1], args[2]); err != nil {
-			return err
-		}
-		return c.render.Data(driverActionView(jsonapi.DriverAction{ID: args[1], Action: "import-state", File: args[2]}))
-	}
+		return op, args[1:], nil
+	}}
 }
 
-func (c *cli) serve(ctx context.Context, _ []string) error {
+// adapterOp is bt adapter: the list, or a setting to change.
+func adapterOp(args []string) (*ops.Op, []string, error) {
+	switch len(args) {
+	case 0:
+		return ops.Find("adapter"), nil, nil
+	case 2:
+		return ops.Find("adapter.set"), args, nil
+	}
+	return nil, nil, domain.NewError(domain.CodeUsage, "usage: bt adapter [power on|off | discoverable on|off | name <name>]")
+}
+
+// bind gives op's parameters the positional arguments, in order.
+func (c *cli) bind(command *command, op *ops.Op, positional []string) (ops.Args, error) {
+	a := ops.Args{All: c.opts.all, WithoutResponse: c.opts.withoutResponse}
+	var params []ops.Param
+	for _, p := range op.Params {
+		if !(a.All && p.Name == "device") {
+			params = append(params, p)
+		}
+	}
+	if len(positional) < len(op.Needs(a)) || len(positional) > len(params) {
+		usage := opUsage(op)
+		if op.Group() == "" || op.Name == "adapter.set" {
+			usage = command.usage
+		}
+		return a, domain.NewError(domain.CodeUsage, "usage: bt %s", usage)
+	}
+	for i, value := range positional {
+		a.Set(params[i].Name, value)
+	}
+	return a, nil
+}
+
+// runOp runs op and prints its results.
+func (c *cli) runOp(ctx context.Context, op *ops.Op, a ops.Args) error {
+	env := ops.Env{
+		Emit:     func(r ops.Result) error { return c.render.Data(r) },
+		Interval: c.opts.interval, ReadTimeout: c.opts.timeout, DeadlineHint: timeoutHint,
+	}
+	result, err := op.Run(ctx, c.service, a, env)
+	if result != nil {
+		if renderErr := c.render.Data(result); renderErr != nil {
+			return renderErr
+		}
+	}
+	return err
+}
+
+func (c *cli) serve(ctx context.Context) error {
 	debug := renderer{Err: c.render.Err, Mode: JSON, Verbose: c.opts.verbose}
 	return serve.Run(ctx, c.service, serve.Options{
 		In: c.stdin, Out: c.render.Out, Debugf: debug.Debugf,

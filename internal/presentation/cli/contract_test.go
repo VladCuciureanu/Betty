@@ -382,7 +382,7 @@ func TestWatchReportsChangesAndStopsOnCancel(t *testing.T) {
 	c := &cli{service: newService(h.backend, h.ble, nil, nil), render: renderer{Out: &out, Err: &out, Mode: JSON}, opts: options{timeout: time.Second, interval: 5 * time.Millisecond}}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- c.watch(app.WithReporter(ctx, c.render), []string{"Sensor", "battery"}) }()
+	go func() { done <- c.runCommand(app.WithReporter(ctx, c.render), "watch", "Sensor", "battery") }()
 	time.Sleep(50 * time.Millisecond)
 	cancel()
 	if err := <-done; err != nil {
@@ -438,7 +438,7 @@ func startWatch(t *testing.T, h *harness, out *syncBuffer) {
 	c := &cli{service: newService(h.backend, h.ble, nil, noDrivers{}), render: renderer{Out: out, Err: out, Mode: JSON}, opts: options{timeout: time.Second, interval: 5 * time.Millisecond}}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- c.watch(app.WithReporter(ctx, c.render), []string{"Sensor", "battery"}) }()
+	go func() { done <- c.runCommand(app.WithReporter(ctx, c.render), "watch", "Sensor", "battery") }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-done; err != nil {
@@ -676,13 +676,28 @@ func (fakeRegistry) Check(context.Context, string) ([]domain.DriverCheck, error)
 	return nil, nil
 }
 
+// runCommand runs the command name with args, as Main does once it has
+// connected.
+func (c *cli) runCommand(ctx context.Context, name string, args ...string) error {
+	command := findCommand(name)
+	op, positional, err := command.resolve(args)
+	if err != nil {
+		return err
+	}
+	a, err := c.bind(command, op, positional)
+	if err != nil {
+		return err
+	}
+	return c.runOp(ctx, op, a)
+}
+
 func TestDriverUpgradeReportsTheNewVersionOrHowToInstall(t *testing.T) {
 	var out bytes.Buffer
 	c := &cli{service: newService(&fakeBackend{}, &fakeBLE{}, nil, fakeRegistry{installed: "acme/buds"}), render: renderer{Out: &out, Err: &out, Mode: JSON}, opts: options{timeout: time.Second}}
-	if err := c.driverCommand(context.Background(), []string{"upgrade", "acme/buds"}); err != nil || !strings.Contains(out.String(), `"version":"2"`) {
+	if err := c.runCommand(context.Background(), "driver", "upgrade", "acme/buds"); err != nil || !strings.Contains(out.String(), `"version":"2"`) {
 		t.Fatalf("err=%v out=%s", err, out.String())
 	}
-	err := c.driverCommand(context.Background(), []string{"upgrade", "acme/other"})
+	err := c.runCommand(context.Background(), "driver", "upgrade", "acme/other")
 	if e := domain.AsError(err); e == nil || e.Code != domain.CodeNotFound || !strings.HasSuffix(e.Message, "; use bt driver install") {
 		t.Fatalf("err=%v", err)
 	}
@@ -691,7 +706,7 @@ func TestDriverUpgradeReportsTheNewVersionOrHowToInstall(t *testing.T) {
 func TestDriverUpgradeReadsWellForPeople(t *testing.T) {
 	var out bytes.Buffer
 	c := &cli{service: newService(&fakeBackend{}, &fakeBLE{}, nil, fakeRegistry{installed: "acme/buds"}), render: renderer{Out: &out, Err: &out, Mode: Human}, opts: options{timeout: time.Second}}
-	if err := c.driverCommand(context.Background(), []string{"upgrade", "acme/buds"}); err != nil || !strings.HasPrefix(out.String(), "Upgraded driver acme/buds\nacme/buds 2  (acme/buds)\n") {
+	if err := c.runCommand(context.Background(), "driver", "upgrade", "acme/buds"); err != nil || !strings.HasPrefix(out.String(), "Upgraded driver acme/buds\nacme/buds 2  (acme/buds)\n") {
 		t.Fatalf("err=%v out=%q", err, out.String())
 	}
 }

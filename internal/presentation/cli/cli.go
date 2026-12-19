@@ -12,6 +12,7 @@ import (
 	"github.com/vladcuciureanu/betty/internal/app"
 	"github.com/vladcuciureanu/betty/internal/presentation/input"
 	"github.com/vladcuciureanu/betty/internal/presentation/jsonapi"
+	"github.com/vladcuciureanu/betty/internal/presentation/ops"
 	"github.com/vladcuciureanu/betty/internal/presentation/serve"
 )
 
@@ -84,7 +85,18 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, version stri
 	if err := command.checkArgs(args); err != nil {
 		return c.fail(err)
 	}
-	if err := validateFlags(opts, command, args); err != nil {
+	var op *ops.Op
+	var opArgs ops.Args
+	if command.resolve != nil {
+		var positional []string
+		if op, positional, err = command.resolve(args); err != nil {
+			return c.fail(err)
+		}
+		if opArgs, err = c.bind(command, op, positional); err != nil {
+			return c.fail(err)
+		}
+	}
+	if err := validateFlags(opts, op); err != nil {
 		return c.fail(err)
 	}
 	setup := Setup{Adapter: c.opts.adapter, PairingOut: stderr}
@@ -106,14 +118,18 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, version stri
 	interrupted, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	ctx, timeout := app.WithReporter(interrupted, c.render), time.Duration(0)
-	streams := command.streams != nil && command.streams(args)
+	streams := command.name == "serve" || (op != nil && op.Stream)
 	if !streams {
 		timeout = c.commandTimeout(command)
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
-	err = command.run(c, ctx, args)
+	if op != nil {
+		err = c.runOp(ctx, op, opArgs)
+	} else {
+		err = c.serve(ctx)
+	}
 	if interrupted.Err() != nil && streams {
 		// Interrupting a stream is how it is meant to end.
 		return 0
@@ -139,53 +155,30 @@ func (c *cli) fail(err error) int {
 // timeoutHint tells people how to give a command longer.
 const timeoutHint = "use --timeout to allow longer"
 
-func streamsAlways([]string) bool { return true }
-
-// commands is the command table. Help is generated from it, in this order.
+// commands is the command table. Help is generated from it, in this order;
+// most commands run one operation of ops.Table.
 var commands = []command{
-	{name: "scan", usage: "scan", summary: "discover nearby devices", maxArgs: 0, run: (*cli).scan},
-	{name: "list", usage: "list", summary: "list devices the OS already knows, without scanning", maxArgs: 0, run: (*cli).list},
-	{name: "inspect", usage: "inspect <device>", summary: "show a device's state, properties, and capabilities", minArgs: 1, maxArgs: 1, run: (*cli).inspect},
-	{name: "get", usage: "get <device> <property> | get --all <property>", summary: "read a property, such as battery, of one device or of every known device", minArgs: 1, maxArgs: 2, run: (*cli).get},
-	{name: "set", usage: "set <device> <property> <value>", summary: "change a property and print the verified result", minArgs: 3, maxArgs: 3, run: (*cli).set},
-	{name: "watch", usage: "watch <device> <property> [--interval 2s]", summary: "print a property whenever it changes, until interrupted", minArgs: 2, maxArgs: 2, run: (*cli).watch, streams: streamsAlways},
-	{name: "pair", usage: "pair <device>", summary: "pair with a device", minArgs: 1, maxArgs: 1, run: mutation((*app.Service).Pair)},
-	{name: "unpair", usage: "unpair <device>", summary: "remove a pairing", minArgs: 1, maxArgs: 1, run: mutation((*app.Service).Unpair)},
-	{name: "connect", usage: "connect <device>", summary: "connect a paired device", minArgs: 1, maxArgs: 1, run: mutation((*app.Service).Connect)},
-	{name: "disconnect", usage: "disconnect <device>", summary: "disconnect a device", minArgs: 1, maxArgs: 1, run: mutation((*app.Service).Disconnect)},
-	{name: "gatt", usage: "gatt <device> services|characteristics|read|write|watch|mtu|descriptors|read-descriptor|write-descriptor ...", summary: "use BLE GATT directly; see bt help gatt", details: gattHelp, minArgs: 2, maxArgs: 5, run: (*cli).gatt, streams: func(args []string) bool { return len(args) > 1 && args[1] == "watch" }},
-	{name: "adapter", usage: "adapter [power on|off | discoverable on|off | name <name>]", summary: "show or change the local Bluetooth adapter; see bt help adapter", details: adapterHelp, maxArgs: 2, run: (*cli).adapter},
-	{name: "serve", usage: "serve", summary: "answer JSON requests on stdin until it closes, for apps; see bt help serve", details: serve.Help, maxArgs: 0, run: (*cli).serve, streams: streamsAlways},
-	{name: "capabilities", usage: "capabilities", summary: "show which operations this platform supports", maxArgs: 0, run: (*cli).capabilities},
-	{name: "driver", usage: "driver list|install|upgrade|remove|export-state|import-state|check ...", summary: "manage optional device drivers; see bt help driver", details: driverHelp, minArgs: 0, maxArgs: 3, run: (*cli).driverCommand},
+	opCommand("scan", ""),
+	opCommand("list", ""),
+	opCommand("inspect", ""),
+	opCommand("get", "get <device> <property> | get --all <property>"),
+	opCommand("set", ""),
+	opCommand("watch", "watch <device> <property> [--interval 2s]"),
+	opCommand("pair", ""),
+	opCommand("unpair", ""),
+	opCommand("connect", ""),
+	opCommand("disconnect", ""),
+	groupCommand("gatt", "use BLE GATT directly; see bt help gatt", gattNotes),
+	{name: "adapter", usage: "adapter [power on|off | discoverable on|off | name <name>]", summary: "show or change the local Bluetooth adapter; see bt help adapter", details: adapterHelp, maxArgs: 2, resolve: adapterOp},
+	{name: "serve", usage: "serve", summary: "answer JSON requests on stdin until it closes, for apps; see bt help serve", details: serve.Help, maxArgs: 0},
+	opCommand("capabilities", ""),
+	groupCommand("driver", "manage optional device drivers; see bt help driver", "See docs/DRIVER_PROTOCOL.md to write a driver."),
 }
 
-const gattHelp = `Subcommands:
-  bt gatt <device> services                       list primary services
-  bt gatt <device> characteristics [service]      list characteristics, optionally of one service
-  bt gatt <device> read <characteristic>          read a value, printed as hex
-  bt gatt <device> write <characteristic> <hex>   write a value [--without-response]
-  bt gatt <device> watch <characteristic>         print notifications until interrupted
-  bt gatt <device> mtu                            show the ATT MTU the OS negotiated
-  bt gatt <device> descriptors <characteristic>   list a characteristic's descriptors (Linux)
-  bt gatt <device> read-descriptor <characteristic> <descriptor>
-  bt gatt <device> write-descriptor <characteristic> <descriptor> <hex>
-
-UUIDs may be 16-bit (2a19) or 128-bit. A characteristic UUID that appears in
+const gattNotes = `UUIDs may be 16-bit (2a19) or 128-bit. A characteristic UUID that appears in
 several services is ambiguous: name the service too, as service/characteristic.
 Writes use write-with-response (--with-response, the default) unless
 --without-response is given.`
-
-const driverHelp = `Subcommands:
-  bt driver list                          list available drivers
-  bt driver install <executable>          install a driver for this user
-  bt driver upgrade <executable>          replace an installed driver, keeping its state
-  bt driver remove <id>                   remove a user-installed driver
-  bt driver export-state <id> <file>      save a driver's private state (mode 0600)
-  bt driver import-state <id> <file>      replace a driver's private state
-  bt driver check <executable>            check a driver against the protocol, without installing it
-
-See docs/DRIVER_PROTOCOL.md to write a driver.`
 
 const adapterHelp = `Subcommands:
   bt adapter                       list local Bluetooth adapters

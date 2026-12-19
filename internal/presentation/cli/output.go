@@ -7,6 +7,7 @@ import (
 
 	"github.com/vladcuciureanu/betty/internal/domain"
 	"github.com/vladcuciureanu/betty/internal/presentation/jsonapi"
+	"github.com/vladcuciureanu/betty/internal/presentation/ops"
 )
 
 type Mode int
@@ -99,7 +100,7 @@ func (r renderer) Failure(err error) {
 	if details, ok := e.Details.(domain.AmbiguityDetails); ok {
 		fmt.Fprintln(r.Err, "matching devices:")
 		for _, match := range details.Matches {
-			fmt.Fprintf(r.Err, "  %-28s %s%s\n", match.ID, match.Name, deviceState(match.Paired, match.Connected))
+			fmt.Fprintf(r.Err, "  %-28s %s%s\n", match.ID, match.Name, ops.DeviceState(match.Paired, match.Connected))
 		}
 	}
 }

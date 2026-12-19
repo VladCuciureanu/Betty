@@ -19,22 +19,46 @@ import (
 	"github.com/vladcuciureanu/betty/internal/domain"
 	"github.com/vladcuciureanu/betty/internal/presentation/input"
 	"github.com/vladcuciureanu/betty/internal/presentation/jsonapi"
+	"github.com/vladcuciureanu/betty/internal/presentation/ops"
 )
 
 // Help is bt help serve's description of the protocol.
-const Help = `Requests are JSON lines on stdin; responses and events are JSON lines on
+var Help = `Requests are JSON lines on stdin; responses and events are JSON lines on
 stdout. Every message has "schema_version": 1 and a "type":
 
   {"schema_version":1,"type":"request","id":"1","method":"get","params":{"device":"headphones","property":"battery"}}
   {"schema_version":1,"type":"response","id":"1","data":{...}}
 
-Methods: list, scan, inspect, get, set, pair, unpair, connect, disconnect,
-capabilities, adapter, adapter.set, gatt.services, gatt.characteristics,
-gatt.read, gatt.write, gatt.mtu, gatt.descriptors, gatt.read_descriptor,
-gatt.write_descriptor, subscribe and cancel. Requests run concurrently;
-operations on one device run one at a time. subscribe sends events with the
-request's ID until cancel or the end of the session. Pairing never prompts.
-The session ends when stdin closes. See docs/design/bt-serve.md.`
+` + wrap("Methods: "+strings.Join(methods(), ", ")+", subscribe and cancel. Requests run concurrently; operations on one device run one at a time. subscribe sends events with the request's ID until cancel or the end of the session. Pairing never prompts. The session ends when stdin closes. See docs/design/bt-serve.md.", 76)
+
+// methods lists the operations a request can name.
+func methods() []string {
+	var names []string
+	for _, op := range ops.Table {
+		if !op.Local && !op.Stream {
+			names = append(names, op.Name)
+		}
+	}
+	return names
+}
+
+// wrap breaks text into lines of at most width characters.
+func wrap(text string, width int) string {
+	var b strings.Builder
+	column := 0
+	for _, word := range strings.Fields(text) {
+		if column > 0 && column+1+len(word) > width {
+			b.WriteByte('\n')
+			column = 0
+		} else if column > 0 {
+			b.WriteByte(' ')
+			column++
+		}
+		b.WriteString(word)
+		column += len(word)
+	}
+	return b.String()
+}
 
 // timeoutHint tells apps how to give a request longer.
 const timeoutHint = "set timeout_ms to allow longer"
@@ -346,188 +370,51 @@ type call struct {
 	stream bool
 }
 
-var required = map[string][]string{
-	"inspect": {"device"}, "pair": {"device"}, "unpair": {"device"}, "connect": {"device"}, "disconnect": {"device"},
-	"get": {"device", "property"}, "set": {"device", "property", "value"}, "adapter.set": {"setting", "value"},
-	"gatt.services": {"device"}, "gatt.characteristics": {"device"}, "gatt.mtu": {"device"},
-	"gatt.read": {"device", "characteristic"}, "gatt.descriptors": {"device", "characteristic"},
-	"gatt.write": {"device", "characteristic", "data"}, "gatt.read_descriptor": {"device", "characteristic", "descriptor"},
-	"gatt.write_descriptor": {"device", "characteristic", "descriptor", "data"},
-}
-
 // plan returns the call for method, or a usage error.
 func (s *session) plan(method string, p params) (call, error) {
-	need := func(fields ...string) error {
-		for _, field := range fields {
-			if field == "" {
-				return domain.NewError(domain.CodeUsage, "%s needs %s", method, strings.Join(required[method], " and "))
-			}
-		}
-		return nil
-	}
 	if p.WithoutResponse && method != "gatt.write" {
 		return call{}, domain.NewError(domain.CodeUsage, "without_response applies only to gatt.write")
 	}
 	if p.All && method != "get" {
 		return call{}, domain.NewError(domain.CodeUsage, "all applies only to get")
 	}
-	svc := s.service
-	characteristic := p.Characteristic
-	if p.Service != "" && characteristic != "" {
-		characteristic = p.Service + "/" + characteristic
-	}
-	device := func(run func(context.Context, callContext) (any, error), fields ...string) (call, error) {
-		return call{run: run, device: p.Device}, need(append([]string{p.Device}, fields...)...)
-	}
-	switch method {
-	case "list":
-		return call{run: func(ctx context.Context, _ callContext) (any, error) { return devices(svc.List(ctx)) }}, nil
-	case "scan":
-		return call{run: func(ctx context.Context, _ callContext) (any, error) { return devices(svc.Scan(ctx)) }}, nil
-	case "capabilities":
-		return call{run: func(context.Context, callContext) (any, error) {
-			return jsonapi.FromCapabilities(svc.Capabilities()), nil
-		}}, nil
-	case "inspect":
-		return device(func(ctx context.Context, _ callContext) (any, error) {
-			d, err := svc.Inspect(ctx, p.Device)
-			return jsonapi.FromDevice(d), err
-		})
-	case "pair", "unpair", "connect", "disconnect":
-		change := map[string]func(*app.Service, context.Context, string) (app.Mutation, error){
-			"pair": (*app.Service).Pair, "unpair": (*app.Service).Unpair, "connect": (*app.Service).Connect, "disconnect": (*app.Service).Disconnect,
-		}[method]
-		return device(func(ctx context.Context, _ callContext) (any, error) {
-			result, err := change(svc, ctx, p.Device)
-			return jsonapi.FromMutation(result), err
-		})
-	case "get":
-		if p.All {
-			return call{run: func(ctx context.Context, _ callContext) (any, error) {
-				outcomes, err := svc.GetPropertyAll(ctx, p.Property)
-				for i := range outcomes {
-					if outcomes[i].Err != nil {
-						outcomes[i].Err = domain.AsError(input.WithDeadlineHint(outcomes[i].Err, timeoutHint))
-					}
-				}
-				return jsonapi.FromPropertyOutcomes(outcomes), err
-			}}, need(p.Property)
-		}
-		return device(func(ctx context.Context, _ callContext) (any, error) {
-			result, err := svc.GetProperty(ctx, p.Device, p.Property)
-			return jsonapi.FromPropertyValue(result), err
-		}, p.Property)
-	case "set":
-		value := jsonText(p.Value)
-		return device(func(ctx context.Context, _ callContext) (any, error) {
-			result, err := svc.SetProperty(ctx, p.Device, p.Property, value)
-			return jsonapi.FromSetProperty(result), err
-		}, p.Property, value)
-	case "adapter":
-		return call{run: func(ctx context.Context, _ callContext) (any, error) {
-			adapters, err := svc.Adapters.List(ctx)
-			return jsonapi.FromAdapters(adapters), err
-		}}, nil
-	case "adapter.set":
-		value := jsonText(p.Value)
-		if b, err := booleanValue(p.Value); err == nil {
-			value = map[bool]string{true: "on", false: "off"}[b]
-		}
-		if err := need(p.Setting, value); err != nil {
-			return call{}, err
-		}
-		change, err := input.AdapterChange(p.Setting, value)
-		if err != nil {
-			return call{}, err
-		}
-		return call{run: func(ctx context.Context, _ callContext) (any, error) {
-			state, err := svc.Adapters.Set(ctx, change)
-			return jsonapi.FromAdapter(state), err
-		}}, nil
-	case "subscribe":
+	op := ops.Find(method)
+	if method == "subscribe" {
 		switch {
 		case p.Devices:
-			return call{stream: true, run: func(ctx context.Context, c callContext) (any, error) {
-				return nil, svc.WatchDevices(ctx, c.interval, func(e app.DeviceEvent) error {
-					c.emit(jsonapi.FromDeviceEvent(e))
-					return nil
-				})
-			}}, nil
-		case p.Device != "" && characteristic != "":
-			return call{stream: true, device: p.Device, run: func(ctx context.Context, c callContext) (any, error) {
-				return nil, svc.GATT.Watch(ctx, p.Device, characteristic, func(v app.GATTValue) error {
-					c.emit(jsonapi.FromGATTNotification(v))
-					return nil
-				})
-			}}, nil
+			op = ops.Find("devices.watch")
+		case p.Device != "" && p.Characteristic != "":
+			op = ops.Find("gatt.watch")
 		case p.Device != "" && p.Property != "":
-			return call{stream: true, device: p.Device, run: func(ctx context.Context, c callContext) (any, error) {
-				options := app.WatchOptions{Interval: c.interval, ReadTimeout: c.readTimeout, Exclusive: c.exclusive}
-				return nil, svc.WatchProperty(ctx, p.Device, p.Property, options, func(e app.PropertyEvent) error {
-					c.emit(jsonapi.FromPropertyEvent(e))
-					return nil
-				})
-			}}, nil
+			op = ops.Find("watch")
+		default:
+			return call{}, domain.NewError(domain.CodeUsage, "subscribe needs device and property, device and characteristic, or devices: true")
 		}
-		return call{}, domain.NewError(domain.CodeUsage, "subscribe needs device and property, device and characteristic, or devices: true")
-	case "gatt.services":
-		return device(func(ctx context.Context, _ callContext) (any, error) {
-			services, err := svc.GATT.Services(ctx, p.Device)
-			return jsonapi.FromGATTServices(services), err
-		})
-	case "gatt.characteristics":
-		return device(func(ctx context.Context, _ callContext) (any, error) {
-			characteristics, err := svc.GATT.Characteristics(ctx, p.Device, p.Service)
-			return jsonapi.FromGATTCharacteristics(characteristics), err
-		})
-	case "gatt.mtu":
-		return device(func(ctx context.Context, _ callContext) (any, error) {
-			result, err := svc.GATT.MTU(ctx, p.Device)
-			return jsonapi.FromGATTMTU(result), err
-		})
-	case "gatt.read":
-		return device(func(ctx context.Context, _ callContext) (any, error) {
-			result, err := svc.GATT.Read(ctx, p.Device, characteristic)
-			return jsonapi.FromGATTValue(result), err
-		}, characteristic)
-	case "gatt.descriptors":
-		return device(func(ctx context.Context, _ callContext) (any, error) {
-			descriptors, err := svc.GATT.Descriptors(ctx, p.Device, characteristic)
-			return jsonapi.FromGATTDescriptors(descriptors), err
-		}, characteristic)
-	case "gatt.read_descriptor":
-		return device(func(ctx context.Context, _ callContext) (any, error) {
-			result, err := svc.GATT.ReadDescriptor(ctx, p.Device, characteristic, p.Descriptor)
-			return jsonapi.FromGATTValue(result), err
-		}, characteristic, p.Descriptor)
-	case "gatt.write", "gatt.write_descriptor":
-		fields := []string{characteristic, p.Data}
-		if method == "gatt.write_descriptor" {
-			fields = []string{characteristic, p.Descriptor, p.Data}
-		}
-		if err := need(append([]string{p.Device}, fields...)...); err != nil {
-			return call{}, err
-		}
-		value, err := input.Hex(p.Data)
-		if err != nil {
-			return call{}, err
-		}
-		return device(func(ctx context.Context, _ callContext) (any, error) {
-			var result app.GATTWrite
-			var err error
-			if method == "gatt.write" {
-				result, err = svc.GATT.Write(ctx, p.Device, characteristic, value, !p.WithoutResponse)
-			} else {
-				result, err = svc.GATT.WriteDescriptor(ctx, p.Device, characteristic, p.Descriptor, value)
-			}
-			return jsonapi.FromGATTWrite(result), err
-		}, fields...)
+	} else if op == nil || op.Local || op.Stream {
+		return call{}, domain.NewError(domain.CodeUsage, "unknown method %q; see bt help serve", method)
 	}
-	return call{}, domain.NewError(domain.CodeUsage, "unknown method %q; see bt help serve", method)
-}
-
-func devices(list []domain.Device, err error) (any, error) {
-	return jsonapi.FromDevices(list), err
+	a := ops.Args{
+		Device: p.Device, Property: p.Property, Value: jsonText(p.Value), Setting: p.Setting,
+		Service: p.Service, Characteristic: p.Characteristic, Descriptor: p.Descriptor, Data: p.Data,
+		All: p.All, WithoutResponse: p.WithoutResponse,
+	}
+	if b, err := booleanValue(p.Value); err == nil && method == "adapter.set" {
+		a.Value = map[bool]string{true: "on", false: "off"}[b]
+	}
+	if missing := op.Required(a); len(missing) > 0 {
+		return call{}, domain.NewError(domain.CodeUsage, "%s needs %s", method, strings.Join(op.Needs(a), " and "))
+	}
+	return call{stream: op.Stream, device: op.Device(a), run: func(ctx context.Context, c callContext) (any, error) {
+		env := ops.Env{
+			Emit:     func(r ops.Result) error { c.emit(r.JSON()); return nil },
+			Interval: c.interval, ReadTimeout: c.readTimeout, Exclusive: c.exclusive, DeadlineHint: timeoutHint,
+		}
+		result, err := op.Run(ctx, s.service, a, env)
+		if result == nil {
+			return nil, err
+		}
+		return result.JSON(), err
+	}}, nil
 }
 
 // jsonText turns a JSON value into the text the CLI would take: a string's

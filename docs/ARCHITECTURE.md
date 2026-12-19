@@ -84,10 +84,15 @@ response.
 
 ## Presentation
 
-- `presentation/cli` parses arguments, runs the use case, and renders the
-  result as text or as a JSON envelope. It also maps errors to exit codes.
-- `presentation/serve` answers `bt serve` requests by calling the same use
-  cases; see [the design](design/bt-serve.md).
+- `presentation/ops` is the one table of operations both front ends offer:
+  each one's parameters, summary, use case, and result, which prints as
+  text and encodes as JSON. Help, usage lines and the serve method list are
+  generated from it.
+- `presentation/cli` maps command-line words onto operations and renders
+  their results as text or as a JSON envelope. It also maps errors to exit
+  codes.
+- `presentation/serve` maps `bt serve` requests onto the same operations;
+  see [the design](design/bt-serve.md).
 - `presentation/jsonapi` defines every JSON shape in
   [the JSON API](JSON_API.md) and maps domain and application values to
   them. Changing it changes the public contract; the golden files in
