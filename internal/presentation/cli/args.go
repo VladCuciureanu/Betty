@@ -1,12 +1,12 @@
 package cli
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/vladcuciureanu/betty/internal/domain"
+	"github.com/vladcuciureanu/betty/internal/presentation/ops"
 )
 
 const (
@@ -146,19 +146,19 @@ func parsePositiveDuration(name, value string, fail func(string, ...any)) time.D
 }
 
 // validateFlags rejects command flags given to a command that ignores them.
-func validateFlags(o options, c *command, args []string) error {
-	gattWrite := c.name == "gatt" && len(args) > 1 && args[1] == "write"
-	if (o.withResponse || o.withoutResponse) && !gattWrite {
+func validateFlags(o options, op *ops.Op) error {
+	name := ""
+	if op != nil {
+		name = op.Name
+	}
+	if (o.withResponse || o.withoutResponse) && name != "gatt.write" {
 		return domain.NewError(domain.CodeUsage, "--with-response and --without-response apply only to gatt write")
 	}
-	if o.intervalSet && c.name != "watch" {
+	if o.intervalSet && name != "watch" {
 		return domain.NewError(domain.CodeUsage, "--interval applies only to watch")
 	}
-	if o.all && c.name != "get" {
+	if o.all && name != "get" {
 		return domain.NewError(domain.CodeUsage, "--all applies only to get")
-	}
-	if c.name == "get" && len(args) != map[bool]int{true: 1, false: 2}[o.all] {
-		return domain.NewError(domain.CodeUsage, "usage: bt %s", c.usage)
 	}
 	return nil
 }
@@ -171,10 +171,9 @@ type command struct {
 	details string // optional, shown by bt help <command>
 	minArgs int
 	maxArgs int // -1 for unlimited
-	run     func(c *cli, ctx context.Context, args []string) error
-	// streams reports whether the invocation runs until cancelled, so the
-	// global deadline must not apply.
-	streams func(args []string) bool
+	// resolve returns the operation the arguments name, and the arguments
+	// that remain for its parameters. bt serve has none.
+	resolve func(args []string) (*ops.Op, []string, error)
 }
 
 func (c *command) checkArgs(args []string) error {
