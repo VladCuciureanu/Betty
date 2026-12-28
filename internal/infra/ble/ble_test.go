@@ -1,6 +1,7 @@
 package ble
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"testing"
@@ -98,5 +99,32 @@ func TestWatchDisconnectSignalsOnlyThatDevice(t *testing.T) {
 	case <-other:
 		t.Fatal("unrelated watcher was notified")
 	default:
+	}
+}
+
+// Windows keeps a keyboard's HID service to itself, which must not hide the
+// others.
+func TestAServiceThatRefusesDiscoveryFailsOnlyWhenAskedFor(t *testing.T) {
+	refused := domain.NewError(domain.CodePermission, "refused")
+	hid, battery, missing := bluetooth.New16BitUUID(0x1812), bluetooth.New16BitUUID(0x180f), bluetooth.New16BitUUID(0x180a)
+	services := []GATTService{{UUID: hid.String(), err: refused}, {UUID: battery.String(), Characteristics: []string{"level"}}}
+	for name, test := range map[string]struct {
+		filter []bluetooth.UUID
+		count  int
+		code   domain.ErrorCode
+	}{
+		"every service":    {nil, 1, ""},
+		"one that lists":   {[]bluetooth.UUID{battery}, 1, ""},
+		"one that refuses": {[]bluetooth.UUID{hid}, 0, domain.CodePermission},
+		"one not there":    {[]bluetooth.UUID{missing}, 0, domain.CodeNotFound},
+	} {
+		got, err := characteristicsOf(services, test.filter)
+		if len(got) != test.count || (err == nil) != (test.code == "") || (err != nil && domain.AsError(err).Code != test.code) {
+			t.Errorf("%s: got %v, %v", name, got, err)
+		}
+	}
+	conn := &Conn{discovered: true, services: services}
+	if _, err := conn.characteristic(context.Background(), "1812", "2a4d"); !errors.Is(err, refused) {
+		t.Errorf("err=%v, want the refusal", err)
 	}
 }

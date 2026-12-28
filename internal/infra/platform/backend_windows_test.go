@@ -3,8 +3,10 @@
 package platform
 
 import (
+	"context"
 	"syscall"
 	"testing"
+	"time"
 	"unsafe"
 
 	"github.com/vladcuciureanu/betty/internal/domain"
@@ -60,5 +62,41 @@ func TestRadioInfoLayout(t *testing.T) {
 	}
 	if got := unsafe.Sizeof(bluetoothRadioInfo{}); got != 520 {
 		t.Fatalf("size=%d want=520", got)
+	}
+}
+
+func TestScansShareOneInquiry(t *testing.T) {
+	b := &windowsBackend{}
+	finish := make(chan struct{})
+	first := b.inquire(func() ([]domain.Device, error) {
+		<-finish
+		return []domain.Device{{ID: "windows:device"}}, nil
+	})
+	second := b.inquire(func() ([]domain.Device, error) {
+		t.Error("a second inquiry ran beside the first")
+		return nil, nil
+	})
+	close(finish)
+	<-second.done
+	if first != second || len(second.devices) != 1 {
+		t.Fatalf("devices=%v", second.devices)
+	}
+	ran := false
+	<-b.inquire(func() ([]domain.Device, error) { ran = true; return nil, nil }).done
+	if !ran {
+		t.Fatal("a later scan got the finished inquiry")
+	}
+}
+
+func TestInquiryLengthFitsTheDeadline(t *testing.T) {
+	for budget, want := range map[time.Duration]uint8{time.Minute: 4, 5 * time.Second: 3, 100 * time.Millisecond: 1} {
+		ctx, cancel := context.WithTimeout(context.Background(), budget)
+		if got := inquiryLength(ctx); got != want {
+			t.Errorf("%s: %d units, want %d", budget, got, want)
+		}
+		cancel()
+	}
+	if got := inquiryLength(context.Background()); got != 4 {
+		t.Errorf("no deadline: %d units", got)
 	}
 }

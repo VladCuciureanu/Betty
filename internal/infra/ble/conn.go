@@ -14,6 +14,9 @@ import (
 type GATTService struct {
 	UUID            string
 	Characteristics []string
+	// err is why the characteristics could not be listed, such as Windows
+	// keeping a keyboard's HID service to itself.
+	err error
 }
 
 // Conn is one BLE connection that several GATT operations share, so that a
@@ -55,7 +58,9 @@ func (c *Conn) Close() error {
 	return c.device.Disconnect()
 }
 
-// Services discovers every service and characteristic once per connection.
+// Services discovers every service and characteristic once per connection. A
+// service that doesn't let its characteristics be listed has none, and the
+// others are still reported.
 func (c *Conn) Services(ctx context.Context) ([]GATTService, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -81,11 +86,15 @@ func (c *Conn) discover(ctx context.Context) error {
 		for _, s := range services {
 			// Discover every characteristic and match locally: with a UUID
 			// filter, tinygo reports "not found" as an error.
+			service := GATTService{UUID: s.UUID().String()}
 			discovered, err := s.DiscoverCharacteristics(nil)
 			if err != nil {
-				return translate("characteristic discovery", err, domain.CodeInternal)
+				err = translate("characteristic discovery", err, domain.CodeInternal)
+				if linkFailed(err) {
+					return err
+				}
+				service.err = err
 			}
-			service := GATTService{UUID: s.UUID().String()}
 			for _, characteristic := range discovered {
 				service.Characteristics = append(service.Characteristics, characteristic.UUID().String())
 				chars = append(chars, foundCharacteristic{service: service.UUID, characteristic: characteristic})
@@ -99,6 +108,16 @@ func (c *Conn) discover(ctx context.Context) error {
 	}
 	c.services, c.chars, c.discovered = found, chars, true
 	return nil
+}
+
+// linkFailed reports whether err concerns the whole connection rather than
+// the one service being asked.
+func linkFailed(err error) bool {
+	switch domain.AsError(err).Code {
+	case domain.CodeDisconnected, domain.CodeTimeout, domain.CodeUnavailable, domain.CodeCanceled:
+		return true
+	}
+	return false
 }
 
 // characteristic finds a characteristic by UUID, within serviceUUID when it
@@ -132,6 +151,13 @@ func (c *Conn) characteristic(ctx context.Context, serviceUUID, characteristicUU
 	}
 	switch len(matches) {
 	case 0:
+		if serviceUUID != "" {
+			for _, s := range c.services {
+				if s.err != nil && strings.EqualFold(s.UUID, service.String()) {
+					return bluetooth.DeviceCharacteristic{}, s.err
+				}
+			}
+		}
 		return bluetooth.DeviceCharacteristic{}, domain.NewError(domain.CodeNotFound, "characteristic %s not found", characteristicUUID)
 	case 1:
 		return matches[0].characteristic, nil
