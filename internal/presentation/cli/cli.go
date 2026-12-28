@@ -188,4 +188,4 @@ const adapterHelp = `Subcommands:
 
 Changes print the adapter's state read back afterwards. Platforms differ:
 Linux supports all of them, Windows only discoverable (its Bluetooth name is
-the computer's name), and macOS none; the rest fail with unsupported.`
+the computer's name), and macOS only power; the rest fail with unsupported.`

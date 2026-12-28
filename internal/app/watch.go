@@ -17,6 +17,9 @@ type WatchOptions struct {
 	// Exclusive, when set, is held around each polled read, so the read
 	// takes its turn with other work on the device.
 	Exclusive func(context.Context) (release func(), err error)
+	// Describe, when set, words a failed read for its warning, such as with
+	// how to allow longer.
+	Describe func(error) error
 }
 
 // PropertyEvent is a property a watch reports: "snapshot" first, then
@@ -43,37 +46,38 @@ func (s *Service) WatchProperty(ctx context.Context, query, name string, options
 	// A value always differs from the zero Value.
 	var previous domain.Value
 	event := "snapshot"
-	for {
+	// poll is one read. It gives up its turn however it ends, a panic
+	// included, so it can't keep other work from the device.
+	poll := func() (result PropertyValue, err error) {
 		readCtx, cancel := context.WithTimeout(ctx, options.ReadTimeout)
-		var result PropertyValue
-		var err error
-		var release func()
+		defer cancel()
 		if options.Exclusive != nil {
-			release, err = options.Exclusive(readCtx)
+			release, err := options.Exclusive(readCtx)
+			if err != nil {
+				// Waiting for the device used up the read's time.
+				return PropertyValue{}, err
+			}
+			defer release()
 		}
-		switch {
-		case err != nil:
-			// Waiting for the device used up the read's time.
-		case resolved:
+		if resolved {
 			devices, device = s.refresh(readCtx, devices, device)
-			result, err = s.readProperty(readCtx, devices, device, name)
-		default:
-			err = s.withDevice(readCtx, query, func(all []domain.Device, d domain.Device) error {
-				if _, ok := d.BLEAddress(); ok {
-					reachedBLE = true
-				}
-				var readErr error
-				result, readErr = s.readProperty(readCtx, all, d, name)
-				if readErr == nil {
-					devices, device, resolved = all, d, true
-				}
-				return readErr
-			})
+			return s.readProperty(readCtx, devices, device, name)
 		}
-		if release != nil {
-			release()
-		}
-		cancel()
+		err = s.withDevice(readCtx, query, func(all []domain.Device, d domain.Device) error {
+			if _, ok := d.BLEAddress(); ok {
+				reachedBLE = true
+			}
+			var readErr error
+			result, readErr = s.readProperty(readCtx, all, d, name)
+			if readErr == nil {
+				devices, device, resolved = all, d, true
+			}
+			return readErr
+		})
+		return result, err
+	}
+	for {
+		result, err := poll()
 		if retry := (discoveryNeeded{}); resolved && errors.As(err, &retry) {
 			// The device needs an endpoint only a scan reports, such as after
 			// the OS stopped listing it (see Radio), so resolve it again,
@@ -94,6 +98,9 @@ func (s *Service) WatchProperty(ctx context.Context, query, name string, options
 			// it and it stops advertising, so that failure is retried.
 			return err
 		case err != nil:
+			if options.Describe != nil {
+				err = options.Describe(err)
+			}
 			report.Warn("reading %s failed, retrying: %v", name, err)
 			resolved = false
 		case !result.Value.Equal(previous):
@@ -124,9 +131,16 @@ func (s *Service) watchThroughDriver(ctx context.Context, query, name string, op
 		return nil
 	})
 	cancel()
-	if err != nil {
-		// Polling retries and reports a device it cannot find yet.
+	err = ClassifyContextError(err, ctx, options.ReadTimeout)
+	switch {
+	case ctx.Err() != nil:
+		return true, nil
+	case err != nil && (domain.AsError(err).Retryable || domain.AsError(err).Code == domain.CodeNotFound):
+		// Polling reports a failure and retries, and looks once more for a
+		// device that may only just have been switched on.
 		return false, nil
+	case err != nil:
+		return true, err
 	}
 	// Polling reports the missing connection and waits for it.
 	if device.RequireConnection(name, "watching") != nil {
@@ -186,6 +200,11 @@ func (s *Service) WatchDevices(ctx context.Context, interval time.Duration, emit
 			events = append(events, DeviceEvent{Warning: "listing devices failed, retrying: " + err.Error()})
 		} else {
 			devices := s.enrich(ctx, raw, InspectList)
+			if ctx.Err() != nil {
+				// Drivers were cut short, so the devices may lack the names
+				// they give, which is not a change to report.
+				return nil
+			}
 			current := map[string]domain.Device{}
 			for _, d := range devices {
 				current[d.ID] = d

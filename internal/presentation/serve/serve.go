@@ -121,7 +121,7 @@ type session struct {
 
 	mu       sync.Mutex
 	requests map[string]context.CancelFunc
-	queues   map[string]*deviceQueue
+	queues   map[string]*turn // the last turn taken in each queue
 	running  sync.WaitGroup
 }
 
@@ -134,14 +134,40 @@ func Run(ctx context.Context, service *app.Service, options Options) error {
 		options.Debugf = func(string, ...any) {}
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	s := &session{service: service, options: options, encoder: json.NewEncoder(options.Out), requests: map[string]context.CancelFunc{}, queues: map[string]*deviceQueue{}}
+	s := &session{service: service, options: options, encoder: json.NewEncoder(options.Out), requests: map[string]context.CancelFunc{}, queues: map[string]*turn{}}
 	defer func() {
 		cancel()
 		s.running.Wait()
 	}()
-	lines := bufio.NewReaderSize(options.In, 64<<10)
+	// Reading blocks until a line arrives, so it has its own goroutine and
+	// an interrupt ends the session even while stdin stays open.
+	type input struct {
+		line []byte
+		err  error
+	}
+	inputs := make(chan input)
+	go func() {
+		lines := bufio.NewReaderSize(options.In, 64<<10)
+		for {
+			line, err := readLine(lines)
+			select {
+			case inputs <- input{line, err}:
+			case <-ctx.Done():
+				return
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
 	for {
-		line, err := readLine(lines)
+		var next input
+		select {
+		case next = <-inputs:
+		case <-ctx.Done():
+			return nil
+		}
+		line, err := next.line, next.err
 		if len(bytes.TrimSpace(line)) > 0 {
 			var r request
 			if decodeErr := json.Unmarshal(line, &r); decodeErr != nil || r.SchemaVersion != 1 || r.Type != "request" || r.ID == "" || r.Method == "" {
@@ -152,7 +178,7 @@ func Run(ctx context.Context, service *app.Service, options Options) error {
 				s.start(ctx, r)
 			}
 		}
-		if errors.Is(err, io.EOF) || ctx.Err() != nil {
+		if errors.Is(err, io.EOF) {
 			return nil
 		}
 		if err != nil {
@@ -214,16 +240,25 @@ func (s *session) start(sessionCtx context.Context, r request) {
 	}
 	s.requests[r.ID] = cancel
 	s.mu.Unlock()
+	// Requests for a device line up here, while they are still in arrival
+	// order. A subscription lines up for each of its reads instead.
+	var place *turn
+	if p.Device != "" && r.Method != "subscribe" {
+		place = s.lineUp(queryQueue(p.Device))
+	}
 	s.running.Add(1)
 	go func() {
 		defer s.running.Done()
+		if place != nil {
+			defer place.leave()
+		}
 		defer func() {
 			s.mu.Lock()
 			delete(s.requests, r.ID)
 			s.mu.Unlock()
 			cancel()
 		}()
-		data, warnings, err := s.guard(ctx, r, p)
+		data, warnings, err := s.guard(ctx, r, p, place)
 		response := message{Type: "response", ID: r.ID, Data: data, Warnings: warnings}
 		if err != nil {
 			response.Data, response.Error = nil, jsonapi.FromError(input.WithDeadlineHint(err, timeoutHint))
@@ -256,17 +291,17 @@ func (r *reporter) Debugf(format string, args ...any) { r.debugf(format, args...
 
 // guard runs a request so that a bug fails only that request, never the
 // session other requests and subscriptions share.
-func (s *session) guard(ctx context.Context, r request, p params) (data any, warnings []string, err error) {
+func (s *session) guard(ctx context.Context, r request, p params, place *turn) (data any, warnings []string, err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			data, warnings, err = nil, nil, app.Recovered(recovered)
 			s.options.Debugf("request %s: %v", r.ID, errors.Unwrap(err))
 		}
 	}()
-	return s.run(ctx, r, p)
+	return s.run(ctx, r, p, place)
 }
 
-func (s *session) run(ctx context.Context, r request, p params) (any, []string, error) {
+func (s *session) run(ctx context.Context, r request, p params, place *turn) (any, []string, error) {
 	call, err := s.plan(r.Method, p)
 	if err != nil {
 		return nil, nil, err
@@ -290,8 +325,8 @@ func (s *session) run(ctx context.Context, r request, p params) (any, []string, 
 		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
-	if call.device != "" && !call.stream {
-		release, err := s.queue(ctx, call.device)
+	if call.device != "" && place != nil {
+		release, err := s.queue(ctx, call.device, place)
 		if err != nil {
 			return nil, nil, app.ClassifyContextError(err, parent, timeout)
 		}
@@ -301,7 +336,9 @@ func (s *session) run(ctx context.Context, r request, p params) (any, []string, 
 	if p.IntervalMS > 0 {
 		interval = time.Duration(p.IntervalMS) * time.Millisecond
 	}
-	exclusive := func(ctx context.Context) (func(), error) { return s.queue(ctx, call.device) }
+	exclusive := func(ctx context.Context) (func(), error) {
+		return s.queue(ctx, call.device, s.lineUp(queryQueue(call.device)))
+	}
 	data, err := call.run(ctx, callContext{emit: emit, interval: interval, readTimeout: readTimeout, exclusive: exclusive})
 	if call.stream && parent.Err() != nil {
 		// Cancelling a subscription is how it ends.
@@ -312,43 +349,103 @@ func (s *session) run(ctx context.Context, r request, p params) (any, []string, 
 	return data, report.warnings, app.ClassifyContextError(err, parent, timeout)
 }
 
-// deviceQueue lets one request at a time work on a device. users counts
-// the requests holding or waiting for it, so an idle queue is dropped.
-type deviceQueue struct {
-	slot  chan struct{}
-	users int
+// turn is one request's place in a queue. done closes when the request
+// has finished, which starts the next one.
+type turn struct {
+	ready <-chan struct{} // closed once everyone ahead has left
+	done  chan struct{}
+	leave func()
+}
+
+// open is the ready channel of whoever is first in line.
+var open = func() chan struct{} {
+	c := make(chan struct{})
+	close(c)
+	return c
+}()
+
+// queryQueue and deviceQueue name the two kinds of queue. A request waits in
+// its query's queue first, which it joins on arrival, and then, once the
+// query is resolved, in the device's. Always in that order, so requests
+// can't wait for each other in a circle.
+func queryQueue(query string) string { return "query:" + strings.ToLower(query) }
+func deviceQueue(key string) string  { return "device:" + key }
+
+// lineUp takes the next place in the queue key without waiting. The caller
+// must call leave once, when it is done or gives up.
+func (s *session) lineUp(key string) *turn {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t := &turn{ready: open, done: make(chan struct{})}
+	if last := s.queues[key]; last != nil {
+		t.ready = last.done
+	}
+	s.queues[key] = t
+	finish := func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.queues[key] == t {
+			delete(s.queues, key)
+		}
+		close(t.done)
+	}
+	var once sync.Once
+	t.leave = func() {
+		once.Do(func() {
+			select {
+			case <-t.ready:
+				finish()
+			default:
+				// Giving up while others are still ahead: those behind must
+				// keep waiting for them.
+				go func() {
+					<-t.ready
+					finish()
+				}()
+			}
+		})
+	}
+	return t
+}
+
+// wait returns when everyone ahead has left, or with ctx's error.
+func (t *turn) wait(ctx context.Context) error {
+	select {
+	case <-t.ready:
+		return ctx.Err()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // queue waits until no other request is working on the device, so a
-// Bluetooth stack never sees two operations on one device at once. Queries
-// that name the same known device share its queue.
-func (s *session) queue(ctx context.Context, device string) (func(), error) {
-	key := s.service.DeviceKey(ctx, device)
-	s.mu.Lock()
-	q, ok := s.queues[key]
-	if !ok {
-		q = &deviceQueue{slot: make(chan struct{}, 1)}
-		s.queues[key] = q
+// Bluetooth stack never sees two operations on one device at once. place is
+// the request's turn in its query's queue, which keeps arrival order;
+// queries that name the same known device then share its queue.
+func (s *session) queue(ctx context.Context, device string, place *turn) (func(), error) {
+	if err := place.wait(ctx); err != nil {
+		place.leave()
+		return nil, err
 	}
-	q.users++
-	s.mu.Unlock()
-	leave := func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if q.users--; q.users == 0 {
-			delete(s.queues, key)
+	// Resolving may ask the drivers; a failure there must not keep the place.
+	resolved := false
+	defer func() {
+		if !resolved {
+			place.leave()
 		}
+	}()
+	key := s.service.DeviceKey(ctx, device)
+	resolved = true
+	own := s.lineUp(deviceQueue(key))
+	if err := own.wait(ctx); err != nil {
+		own.leave()
+		place.leave()
+		return nil, err
 	}
-	select {
-	case q.slot <- struct{}{}:
-		return func() {
-			<-q.slot
-			leave()
-		}, nil
-	case <-ctx.Done():
-		leave()
-		return nil, ctx.Err()
-	}
+	return func() {
+		own.leave()
+		place.leave()
+	}, nil
 }
 
 // callContext is what a request's call needs besides its context.
@@ -398,7 +495,7 @@ func (s *session) plan(method string, p params) (call, error) {
 		Service: p.Service, Characteristic: p.Characteristic, Descriptor: p.Descriptor, Data: p.Data,
 		All: p.All, WithoutResponse: p.WithoutResponse,
 	}
-	if b, err := booleanValue(p.Value); err == nil && method == "adapter.set" {
+	if b, ok := booleanValue(p.Value); ok && method == "adapter.set" && p.Setting != "name" {
 		a.Value = map[bool]string{true: "on", false: "off"}[b]
 	}
 	if missing := op.Required(a); len(missing) > 0 {
@@ -427,8 +524,13 @@ func jsonText(raw json.RawMessage) string {
 	return strings.TrimSpace(string(raw))
 }
 
-func booleanValue(raw json.RawMessage) (bool, error) {
-	var b bool
-	err := json.Unmarshal(raw, &b)
-	return b, err
+// booleanValue reads true or false. null is neither, so it never means off.
+func booleanValue(raw json.RawMessage) (value, ok bool) {
+	switch string(bytes.TrimSpace(raw)) {
+	case "true":
+		return true, true
+	case "false":
+		return false, true
+	}
+	return false, false
 }
