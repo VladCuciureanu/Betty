@@ -53,3 +53,16 @@ func TestWaitForStateReturnsAFailedRead(t *testing.T) {
 		t.Fatalf("err=%v", err)
 	}
 }
+
+func TestWaitForStateSucceedsWhenTheDeadlinePassesWhileTheStateHolds(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if err := waitForState(ctx, states(true, false), false, time.Minute, time.Millisecond); err != nil {
+		t.Fatalf("err=%v for a disconnect that worked", err)
+	}
+	cancelled, stop := context.WithCancel(context.Background())
+	stop()
+	if err := waitForState(cancelled, states(false), false, time.Minute, time.Hour); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err=%v, want the cancellation", err)
+	}
+}
