@@ -366,6 +366,9 @@ func TestAPathDriversManifestIsReadOnceUntilTheFileChanges(t *testing.T) {
 }
 
 func TestAnUnreadableDriverDirectoryIsReported(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows reports a file used as a directory as missing, and a missing directory is fine")
+	}
 	m := newTestManager(t)
 	if err := os.WriteFile(filepath.Join(m.root, "not-a-dir"), nil, 0o644); err != nil {
 		t.Fatal(err)
