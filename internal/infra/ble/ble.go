@@ -222,7 +222,8 @@ func (b *TinyGo) Services(ctx context.Context, address string) ([]Service, error
 }
 
 // Characteristics lists the characteristics of serviceUUID, or of every
-// service when it is "".
+// service when it is "". Of every service, those that don't let their
+// characteristics be listed are left out.
 func (b *TinyGo) Characteristics(ctx context.Context, address, serviceUUID string) ([]Characteristic, error) {
 	filter, err := uuidFilter(serviceUUID)
 	if err != nil {
@@ -232,14 +233,30 @@ func (b *TinyGo) Characteristics(ctx context.Context, address, serviceUUID strin
 	if err != nil {
 		return nil, err
 	}
+	return characteristicsOf(services, filter)
+}
+
+// characteristicsOf lists the characteristics of the services in filter, or
+// of all when it is empty.
+func characteristicsOf(services []GATTService, filter []bluetooth.UUID) ([]Characteristic, error) {
 	var out []Characteristic
+	matched := false
 	for _, s := range services {
-		if len(filter) == 1 && !strings.EqualFold(s.UUID, filter[0].String()) {
-			continue
+		if len(filter) == 1 {
+			if !strings.EqualFold(s.UUID, filter[0].String()) {
+				continue
+			}
+			if s.err != nil {
+				return nil, s.err
+			}
+			matched = true
 		}
 		for _, c := range s.Characteristics {
 			out = append(out, Characteristic{ServiceUUID: s.UUID, UUID: c})
 		}
+	}
+	if len(filter) == 1 && !matched {
+		return nil, domain.NewError(domain.CodeNotFound, "service %s not found", filter[0])
 	}
 	return out, nil
 }
@@ -393,6 +410,9 @@ func (b *TinyGo) ReadService(ctx context.Context, address, service string) (map[
 	for _, s := range services {
 		if !strings.EqualFold(s.UUID, serviceUUID.String()) {
 			continue
+		}
+		if s.err != nil {
+			return nil, s.err
 		}
 		for _, characteristic := range s.Characteristics {
 			value, err := conn.Read(ctx, s.UUID, characteristic)

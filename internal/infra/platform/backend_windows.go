@@ -73,7 +73,34 @@ type deviceSearchParams struct {
 	// does: 3 bytes on 32-bit Windows, 7 on 64-bit.
 	RadioHandle uintptr
 }
-type windowsBackend struct{}
+type windowsBackend struct {
+	mu sync.Mutex
+	// running is the inquiry in progress, which later scans join: an inquiry
+	// can't be cancelled, and Windows must not run two at once.
+	running *inquiry
+}
+
+type inquiry struct {
+	done    chan struct{}
+	devices []domain.Device
+	err     error
+}
+
+// An inquiry lasts a whole number of units.
+const (
+	inquiryUnit  = 1280 * time.Millisecond
+	inquiryUnits = 4
+)
+
+// inquiryLength returns how many units fit before ctx's deadline, up to the
+// usual length and at least one.
+func inquiryLength(ctx context.Context) uint8 {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return inquiryUnits
+	}
+	return uint8(max(1, min(inquiryUnits, time.Until(deadline)/inquiryUnit)))
+}
 
 func newPlatformStack(PairingIO) Stack {
 	backend := &windowsBackend{}
@@ -83,25 +110,36 @@ func (*windowsBackend) Capabilities() domain.Capabilities {
 	return domain.Capabilities{Scan: domain.Supported, Pair: domain.Supported, Unpair: domain.Supported, Connect: domain.Supported, Disconnect: domain.Supported, GATT: domain.Supported}
 }
 func (b *windowsBackend) Scan(ctx context.Context) ([]domain.Device, error) {
-	// An inquiry blocks for its fixed length and can't be cancelled, so stop
-	// waiting when ctx ends; the inquiry finishes on its own.
-	type result struct {
-		devices []domain.Device
-		err     error
-	}
-	done := make(chan result, 1)
-	go func() {
-		devices, err := b.enumerate(true)
-		done <- result{devices, err}
-	}()
+	units := inquiryLength(ctx)
+	i := b.inquire(func() ([]domain.Device, error) { return b.enumerate(units) })
 	select {
 	case <-ctx.Done():
-		return nil, ctx.Err()
-	case r := <-done:
-		return r.devices, r.err
+		// The inquiry finishes on its own. The known devices still count.
+		return b.enumerate(0)
+	case <-i.done:
+		return i.devices, i.err
 	}
 }
-func (b *windowsBackend) List(context.Context) ([]domain.Device, error) { return b.enumerate(false) }
+
+// inquire starts run, or joins the inquiry already running.
+func (b *windowsBackend) inquire(run func() ([]domain.Device, error)) *inquiry {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.running != nil {
+		return b.running
+	}
+	i := &inquiry{done: make(chan struct{})}
+	b.running = i
+	go func() {
+		i.devices, i.err = run()
+		b.mu.Lock()
+		b.running = nil
+		b.mu.Unlock()
+		close(i.done)
+	}()
+	return i
+}
+func (b *windowsBackend) List(context.Context) ([]domain.Device, error) { return b.enumerate(0) }
 func (b *windowsBackend) Pair(ctx context.Context, d domain.Device) error {
 	if err := loadBthprops(); err != nil {
 		return err
@@ -162,7 +200,7 @@ func (b *windowsBackend) waitConnected(ctx context.Context, address uint64, desi
 func (b *windowsBackend) waitState(ctx context.Context, address uint64, desired bool, settle time.Duration, state func(domain.Device) bool) error {
 	formatted := formatWindowsAddress(address)
 	return waitForState(ctx, func() (bool, error) {
-		devices, err := b.enumerate(false)
+		devices, err := b.enumerate(0)
 		if err != nil {
 			return false, err
 		}
@@ -202,11 +240,14 @@ func (b *windowsBackend) setConnected(ctx context.Context, d domain.Device, conn
 	}
 	return err
 }
-func (*windowsBackend) enumerate(inquiry bool) ([]domain.Device, error) {
+
+// enumerate returns the devices Windows knows, after an inquiry for nearby
+// ones that lasts units, when that is not 0.
+func (*windowsBackend) enumerate(units uint8) ([]domain.Device, error) {
 	if err := loadBthprops(); err != nil {
 		return nil, err
 	}
-	params := deviceSearchParams{ReturnAuthenticated: 1, ReturnRemembered: 1, ReturnUnknown: bool32(inquiry), ReturnConnected: 1, IssueInquiry: bool32(inquiry), TimeoutMultiplier: 4}
+	params := deviceSearchParams{ReturnAuthenticated: 1, ReturnRemembered: 1, ReturnUnknown: bool32(units > 0), ReturnConnected: 1, IssueInquiry: bool32(units > 0), TimeoutMultiplier: units}
 	params.Size = uint32(unsafe.Sizeof(params))
 	var info bluetoothDeviceInfo
 	info.Size = uint32(unsafe.Sizeof(info))
