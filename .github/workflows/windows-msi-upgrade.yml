@@ -1,12 +1,8 @@
 name: Windows MSI upgrade
 
 on:
+  # Not again on main: a pull request already runs this on the merged code.
   pull_request:
-    paths:
-      - '.github/workflows/windows-msi-upgrade.yml'
-      - 'packaging/windows/**'
-  push:
-    branches: ['main']
     paths:
       - '.github/workflows/windows-msi-upgrade.yml'
       - 'packaging/windows/**'

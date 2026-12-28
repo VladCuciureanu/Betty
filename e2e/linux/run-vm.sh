@@ -20,17 +20,26 @@ if [[ "${BETTY_E2E_IN_VM:-}" != 1 ]]; then
 		echo "run-vm.sh: no readable generic kernel; install linux-image-generic and make it readable" >&2
 		exit 1
 	fi
-	# The VM sees the host's files but gets a fresh /tmp; build caches go there.
+	# The VM is slow and starts with a fresh /tmp, so compile everything here
+	# first and lend it this machine's build cache.
 	# Root in the VM doesn't own the checkout, so git refuses it as "dubious
 	# ownership" and Go can't stamp builds with VCS information; skip that.
-	(cd "$repo" && go mod download)
-	exec vng --run "$kernel" --user root --memory 2G --cpus 2 --disable-microvm --rwdir "$repo" -- \
-		env BETTY_E2E_IN_VM=1 BETTY_PEER_LOG="${BETTY_PEER_LOG:-}" PATH="$PATH" GOMODCACHE="$(go env GOMODCACHE)" GOFLAGS="-mod=mod -buildvcs=false" \
+	export GOFLAGS="-mod=mod -buildvcs=false"
+	(
+		cd "$repo"
+		go build -o /dev/null ./cmd/bt
+		go build -o /dev/null ./cmd/bt-driver-sony
+		go build -o /dev/null ./cmd/bt-driver-apple-audio
+		go build -o /dev/null ./e2e/drivers/gattprobe
+		go test -tags=e2e -c -o /dev/null ./e2e
+	)
+	exec vng --run "$kernel" --user root --memory 2G --cpus 2 --disable-microvm --rwdir "$repo" --rwdir "$(go env GOCACHE)" -- \
+		env BETTY_E2E_IN_VM=1 BETTY_PEER_LOG="${BETTY_PEER_LOG:-}" PATH="$PATH" GOMODCACHE="$(go env GOMODCACHE)" GOCACHE="$(go env GOCACHE)" GOFLAGS="$GOFLAGS" \
 		"$repo/e2e/linux/run-vm.sh" "$@"
 fi
 
 # Inside the VM.
-export HOME=/tmp GOCACHE=/tmp/go-build
+export HOME=/tmp
 modprobe hci_vhci
 # BlueZ stores adapter settings and pairing keys here; the host's copy is
 # read-only in the VM, and the run must not change it anyway.
