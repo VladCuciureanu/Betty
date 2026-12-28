@@ -28,6 +28,7 @@ func TestParseRejectsWhatIsNotAnAddress(t *testing.T) {
 		"02:AB-CD:EF:00:01",
 		"02.AB.CD.EF.00.01",
 		"02ABCDEF00010",
+		"02::::CD:EF:00:01",
 		"0x02ABCDEF00",
 	} {
 		if got, ok := Parse(value); ok {

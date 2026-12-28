@@ -34,6 +34,9 @@ func Parse(value string) (Address, bool) {
 	default:
 		return out, false
 	}
+	if len(value) != 12 { // a separator where a digit belongs
+		return out, false
+	}
 	if _, err := hex.Decode(out[:], []byte(value)); err != nil {
 		return Address{}, false
 	}
