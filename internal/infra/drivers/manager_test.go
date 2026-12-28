@@ -263,6 +263,26 @@ func TestConcurrentStorageWritesAreAllKept(t *testing.T) {
 	}
 }
 
+func TestNullDriverState(t *testing.T) {
+	m := newTestManager(t)
+	manifest := protocol.Manifest{ID: "example/null", Name: "Null", Version: "1"}
+	installTestDriver(t, m.root, manifest)
+	source := filepath.Join(t.TempDir(), "state.json")
+	if err := os.WriteFile(source, []byte("null"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.ImportState(manifest.ID, source); domain.AsError(err).Code != domain.CodeUsage {
+		t.Fatalf("import: err=%v", err)
+	}
+	// A null imported before that was refused.
+	if err := os.WriteFile(filepath.Join(m.root, safeID(manifest.ID), "storage.json"), []byte("null"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.storageSet(manifest, "key", "value"); err != nil {
+		t.Fatalf("set: err=%v", err)
+	}
+}
+
 func TestStorageLimits(t *testing.T) {
 	m := NewAt(t.TempDir())
 	driver := protocol.Manifest{ID: "example/limits"}

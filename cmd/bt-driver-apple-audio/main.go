@@ -139,7 +139,8 @@ func getBattery(host *protocol.Session, request protocol.PropertyRequest, system
 	if !ok {
 		return nil, nil
 	}
-	if !device.Connected || !isAppleAudioName(device.Name) || unavailable != "" {
+	_, known := productProfile(device)
+	if !device.Connected || !(known || isAppleAudioName(device.Name)) || unavailable != "" {
 		return &enrichment, nil
 	}
 	battery, keys, err := readAAP(host, device.ID, true)

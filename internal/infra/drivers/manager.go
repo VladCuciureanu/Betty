@@ -169,10 +169,11 @@ func (m *Manager) Property(ctx context.Context, devices []domain.Device, method,
 		}
 		if _, ok := response.Enrichments[deviceID]; ok {
 			handled = true
-		} else if declined == nil {
-			// A driver that matched the device but says nothing about this
-			// property doesn't provide it: a decline, not a device no
-			// driver knows, which a scan might change.
+		} else if declined == nil && item.Match != nil {
+			// A driver whose hints match the device but that says nothing
+			// about this property doesn't provide it: a decline, not a device
+			// no driver knows, which a scan might change. A driver without
+			// hints is asked about every device, so its silence says nothing.
 			declined = domain.NewError(domain.CodeUnsupported, "%s does not provide %q for this device", item.Name, property)
 		}
 		m.relayWarnings(ctx, item.ID, response.Enrichments)

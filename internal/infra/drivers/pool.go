@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"io"
+	"os"
 	"os/exec"
 	"sync"
 	"time"
@@ -71,14 +72,27 @@ func (pl *pool) start(id, path string) (*driverProcess, error) {
 	if err != nil {
 		return nil, err
 	}
-	stdout, err := cmd.StdoutPipe()
+	// Not StdoutPipe: Wait closes that as soon as the driver exits, which
+	// loses an answer that hasn't been read yet.
+	stdout, output, err := os.Pipe()
 	if err != nil {
+		_ = stdin.Close()
 		return nil, err
 	}
-	if err := cmd.Start(); err != nil {
+	cmd.Stdout = output
+	err = cmd.Start()
+	_ = output.Close()
+	if err != nil {
+		_ = stdout.Close()
 		return nil, domain.NewError(domain.CodeInternal, "start driver %s: %v", id, err)
 	}
-	go func() { p.exited <- cmd.Wait() }()
+	go func() {
+		p.exited <- cmd.Wait()
+		// Reading ends by itself unless a process the driver left behind
+		// still holds the pipe.
+		time.Sleep(pl.exitBudget())
+		_ = stdout.Close()
+	}()
 	p.stdin, p.encoder, p.reader = stdin, json.NewEncoder(stdin), bufio.NewReader(stdout)
 	return p, nil
 }

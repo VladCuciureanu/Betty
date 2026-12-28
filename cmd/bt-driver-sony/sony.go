@@ -270,6 +270,12 @@ func (s *sonySession) query(payload []byte, opcode, subtype byte) ([]byte, error
 // does not support that query, as opposed to a failed link.
 var errNoReply = errors.New("Sony device did not return response")
 
+// unanswered reports whether err means the device didn't answer a query,
+// with other messages or with silence, rather than that the link failed.
+func unanswered(err error) bool {
+	return errors.Is(err, errNoReply) || protocol.IsCode(err, protocol.CodeTimeout)
+}
+
 func readSonyBattery(host *protocol.Session, deviceID string, version sonyProtocol) (sonyBattery, error) {
 	if version == protocolV1 {
 		return sonyBattery{}, fmt.Errorf("Sony v1 battery protocol is not verified")
@@ -288,13 +294,14 @@ func readSonyBattery(host *protocol.Session, deviceID string, version sonyProtoc
 	if err == nil {
 		return parseSonyBattery(0x00, reply)
 	}
-	if !errors.Is(err, errNoReply) {
+	if !unanswered(err) {
 		return sonyBattery{}, err
 	}
+	silence := err
 	var battery sonyBattery
 	for _, subtype := range []byte{0x09, 0x0a} {
 		reply, err := session.query([]byte{0x22, subtype}, 0x23, subtype)
-		if errors.Is(err, errNoReply) {
+		if unanswered(err) {
 			continue
 		}
 		if err != nil {
@@ -309,7 +316,7 @@ func readSonyBattery(host *protocol.Session, deviceID string, version sonyProtoc
 		}
 	}
 	if battery.Left == nil && battery.Right == nil && battery.Case == nil {
-		return sonyBattery{}, fmt.Errorf("Sony device did not report battery state")
+		return sonyBattery{}, fmt.Errorf("Sony device did not report battery state: %w", silence)
 	}
 	return battery, nil
 }

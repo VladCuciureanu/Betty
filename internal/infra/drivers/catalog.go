@@ -165,7 +165,12 @@ func (c *catalog) pathManifest(path string) (protocol.Manifest, bool) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	item, err := readManifest(ctx, path)
+	late := err != nil && ctx.Err() != nil
 	cancel()
+	if late {
+		// A slow start says nothing about the file, so ask again next time.
+		return protocol.Manifest{}, false
+	}
 	cached = cachedManifest{modTime: info.ModTime(), size: info.Size(), manifest: item, valid: err == nil && validateManifest(item) == nil}
 	c.manifestsMu.Lock()
 	if c.manifests == nil {

@@ -44,7 +44,7 @@ func TestADriverFailureIsReportedEvenBesideADecline(t *testing.T) {
 // Betty must not look for the device again with a scan.
 func TestADriverThatAnswersNothingDeclines(t *testing.T) {
 	m := newTestManager(t)
-	quiet := protocol.Manifest{ID: "example/quiet", Name: "Quiet", Version: "1"}
+	quiet := protocol.Manifest{ID: "example/quiet", Name: "Quiet", Version: "1", Match: &protocol.Match{NameContains: []string{"buds"}}}
 	installTestDriver(t, m.root, quiet)
 	t.Setenv(testDriverEnv, quiet.ID+"=sdk")
 	devices := []domain.Device{{ID: "buds", Name: "Buds"}}
@@ -52,5 +52,18 @@ func TestADriverThatAnswersNothingDeclines(t *testing.T) {
 	var declined Declined
 	if handled || !errors.As(err, &declined) || domain.AsError(err).Code != domain.CodeUnsupported {
 		t.Fatalf("handled=%v err=%#v, want Declined", handled, err)
+	}
+}
+
+// A driver without match hints is asked about every device, so its empty
+// answer must not keep a scan from finding the device's own driver.
+func TestADriverWithoutHintsThatAnswersNothingDoesNotDecline(t *testing.T) {
+	m := newTestManager(t)
+	quiet := protocol.Manifest{ID: "example/quiet", Name: "Quiet", Version: "1"}
+	installTestDriver(t, m.root, quiet)
+	t.Setenv(testDriverEnv, quiet.ID+"=sdk")
+	_, handled, err := m.Property(context.Background(), []domain.Device{{ID: "buds", Name: "Buds"}}, protocol.MethodGet, "buds", "mode", nil)
+	if handled || err != nil {
+		t.Fatalf("handled=%v err=%v, want neither", handled, err)
 	}
 }
