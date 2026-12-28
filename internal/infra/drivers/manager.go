@@ -141,6 +141,7 @@ func (m *Manager) Property(ctx context.Context, devices []domain.Device, method,
 	}
 	candidates := candidates(devices, deviceID)
 	handled := false
+	refused := false
 	var operationErr, declined error
 	host := m.lazyHostInfo()
 	for _, item := range installed {
@@ -159,8 +160,9 @@ func (m *Manager) Property(ctx context.Context, devices []domain.Device, method,
 			// implement (DRIVER_PROTOCOL.md), so the request goes on to the
 			// next driver, as watch does, and a decline never hides a failure.
 			if domain.AsError(callErr).Code == domain.CodeUnsupported {
-				if declined == nil {
-					declined = callErr
+				if !refused {
+					// A driver's own reason says more than another's silence.
+					declined, refused = callErr, true
 				}
 			} else {
 				operationErr = callErr
@@ -188,7 +190,7 @@ func (m *Manager) Property(ctx context.Context, devices []domain.Device, method,
 		return devices, false, operationErr
 	}
 	if !handled && declined != nil {
-		return devices, false, Declined{Err: declined}
+		return devices, false, Declined{Err: declined, Refused: refused}
 	}
 	return devices, handled, nil
 }
