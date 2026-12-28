@@ -66,6 +66,12 @@ func (m *Manager) watchOne(ctx context.Context, item protocol.Manifest, devices 
 	handled := false
 	response, err := m.messages(ctx, p, item, session, func(event protocol.Response) error {
 		m.relayWarnings(ctx, item.ID, event.Enrichments)
+		if _, reported := event.Enrichments[deviceID].Properties[property]; reported {
+			// The driver now reports this property. Its new value replaces
+			// the last one even when it is only an estimate: the last one is
+			// out of date, however exact it was.
+			devices = domain.ForgetProperty(devices, deviceID, property)
+		}
 		devices = domain.ApplyEnrichments(devices, domainEnrichments(item.ID, event.Enrichments))
 		handled = true
 		firstEvent.Stop()

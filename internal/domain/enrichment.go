@@ -1,5 +1,10 @@
 package domain
 
+import (
+	"maps"
+	"slices"
+)
+
 // Enrichment is what a driver adds to one device.
 type Enrichment struct {
 	Identification  *Identification
@@ -51,4 +56,18 @@ func ApplyEnrichments(devices []Device, enrichments map[string]Enrichment) []Dev
 		}
 	}
 	return devices
+}
+
+// ForgetProperty returns devices without property name of the device with
+// id, for when its known value is out of date and the next report must
+// replace it, however trustworthy either is. The devices passed in keep it.
+func ForgetProperty(devices []Device, id, name string) []Device {
+	out := slices.Clone(devices)
+	for i := range out {
+		if _, ok := out[i].Properties[name]; ok && out[i].ID == id {
+			out[i].Properties = maps.Clone(out[i].Properties)
+			delete(out[i].Properties, name)
+		}
+	}
+	return out
 }

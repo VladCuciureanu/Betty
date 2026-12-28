@@ -176,6 +176,11 @@ func (m *Manager) Property(ctx context.Context, devices []domain.Device, method,
 			declined = domain.NewError(domain.CodeUnsupported, "%s does not provide %q for this device", item.Name, property)
 		}
 		m.relayWarnings(ctx, item.ID, response.Enrichments)
+		if _, reported := response.Enrichments[deviceID].Properties[property]; reported && method == protocol.MethodSet {
+			// What was known before the change no longer counts, however
+			// exact it was.
+			devices = domain.ForgetProperty(devices, deviceID, property)
+		}
 		devices = domain.ApplyEnrichments(devices, domainEnrichments(item.ID, response.Enrichments))
 	}
 	if !handled && operationErr != nil {
