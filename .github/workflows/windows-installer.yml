@@ -5,7 +5,7 @@ on:
     paths:
       - '.github/workflows/windows-installer.yml'
       - 'cmd/bt-windows-setup/**'
-      - 'internal/l2cap/**'
+      - 'internal/infra/l2cap/**'
       - 'packaging/windows/**'
       - 'go.mod'
       - 'go.sum'
@@ -14,7 +14,7 @@ on:
     paths:
       - '.github/workflows/windows-installer.yml'
       - 'cmd/bt-windows-setup/**'
-      - 'internal/l2cap/**'
+      - 'internal/infra/l2cap/**'
       - 'packaging/windows/**'
       - 'go.mod'
       - 'go.sum'
@@ -33,7 +33,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
-          go-version: '1.24.x'
+          go-version: '1.25.x'
       # The WDK's InfVerif task loads InfVerif.dll for the MSBuild process's
       # architecture, and the x64 WDK package ships no x86 build of it, so
       # the default x86 MSBuild cannot verify the driver INF.

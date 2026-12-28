@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/vladcuciureanu/betty/internal/domain"
+	"github.com/vladcuciureanu/betty/internal/presentation/jsonapi"
 )
 
 // Environment:
@@ -303,10 +304,10 @@ func fails(t *testing.T, code domain.ErrorCode, args ...string) {
 	t.Helper()
 	r := bt(t, nil, args...)
 	var envelope struct {
-		Error domain.Error `json:"error"`
+		Error jsonapi.Error `json:"error"`
 	}
 	_ = json.Unmarshal(lastLine(r.stderr), &envelope)
-	if r.code == 0 || envelope.Error.Code != code {
+	if r.code == 0 || domain.ErrorCode(envelope.Error.Code) != code {
 		t.Fatalf("bt %v: exit %d, want %s\nstdout: %s\nstderr: %s", r.args, r.code, code, r.stdout, r.stderr)
 	}
 }

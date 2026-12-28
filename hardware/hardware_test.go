@@ -15,13 +15,13 @@ import (
 	"time"
 
 	"github.com/vladcuciureanu/betty/internal/domain"
-	"github.com/vladcuciureanu/betty/internal/resolver"
+	"github.com/vladcuciureanu/betty/internal/presentation/jsonapi"
 )
 
 type envelope struct {
 	SchemaVersion int             `json:"schema_version"`
 	Data          json.RawMessage `json:"data"`
-	Error         *domain.Error   `json:"error,omitempty"`
+	Error         *jsonapi.Error  `json:"error,omitempty"`
 }
 
 func TestGenericBLE(t *testing.T) {
@@ -73,11 +73,7 @@ func TestClassicLifecycle(t *testing.T) {
 
 func assertDevicePaired(t *testing.T, query string, paired bool) {
 	t.Helper()
-	var devices []domain.Device
-	if err := json.Unmarshal(runJSON(t, "list"), &devices); err != nil {
-		t.Fatal(err)
-	}
-	device, err := resolver.Resolve(devices, query)
+	device, err := domain.Resolve(listDevices(t), query)
 	if err != nil {
 		if !paired && domain.AsError(err).Code == domain.CodeNotFound {
 			return
@@ -97,7 +93,7 @@ func runError(t *testing.T, code domain.ErrorCode, args ...string) {
 		t.Fatalf("bt %v unexpectedly succeeded: %s", args, output)
 	}
 	var decoded envelope
-	if json.Unmarshal(output, &decoded) != nil || decoded.SchemaVersion != 1 || decoded.Error == nil || decoded.Error.Code != code {
+	if json.Unmarshal(output, &decoded) != nil || decoded.SchemaVersion != 1 || decoded.Error == nil || domain.ErrorCode(decoded.Error.Code) != code {
 		t.Fatalf("bt %v returned wrong error: %s", args, output)
 	}
 }
@@ -142,11 +138,7 @@ func stderrOf(err error) []byte {
 
 func assertDeviceState(t *testing.T, query string, paired, connected bool) {
 	t.Helper()
-	var devices []domain.Device
-	if err := json.Unmarshal(runJSON(t, "list"), &devices); err != nil {
-		t.Fatal(err)
-	}
-	device, err := resolver.Resolve(devices, query)
+	device, err := domain.Resolve(listDevices(t), query)
 	if err != nil {
 		if !paired && domain.AsError(err).Code == domain.CodeNotFound {
 			return
@@ -182,7 +174,7 @@ func TestGATTWatchCancellation(t *testing.T) {
 
 func TestSonyControlReadWriteReadback(t *testing.T) {
 	if os.Getenv("BETTY_VALIDATE_SONY_CONTROLS") != "1" {
-		t.Skip("set BETTY_VALIDATE_SONY_CONTROLS=1 for opt-in Sony control validation")
+		t.Skip("set BETTY_VALIDATE_SONY_CONTROLS=1, with a Sony driver built with -tags validatecontrols, for opt-in control validation")
 	}
 	device := os.Getenv("BETTY_HARDWARE_SONY")
 	if device == "" {
@@ -192,7 +184,7 @@ func TestSonyControlReadWriteReadback(t *testing.T) {
 	if got := propertyString(t, runJSON(t, "set", device, "noise_control", mode), "noise_control"); got != mode {
 		t.Fatalf("verified noise_control=%q, want %q", got, mode)
 	}
-	var inspected domain.Device
+	var inspected jsonapi.Device
 	if err := json.Unmarshal(runJSON(t, "inspect", device), &inspected); err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +207,7 @@ func TestSonyControlReadWriteReadback(t *testing.T) {
 
 func TestAppleAudioControlReadWriteReadback(t *testing.T) {
 	if os.Getenv("BETTY_VALIDATE_APPLE_AUDIO_CONTROLS") != "1" {
-		t.Skip("set BETTY_VALIDATE_APPLE_AUDIO_CONTROLS=1 for opt-in Apple Audio control validation")
+		t.Skip("set BETTY_VALIDATE_APPLE_AUDIO_CONTROLS=1, with an Apple Audio driver built with -tags validatecontrols, for opt-in control validation")
 	}
 	device := os.Getenv("BETTY_HARDWARE_APPLE_AUDIO")
 	if device == "" {
@@ -255,4 +247,21 @@ func command(args ...string) *exec.Cmd {
 		binary = "bt"
 	}
 	return exec.Command(binary, args...)
+}
+
+// listDevices returns bt list's devices, with what resolving a query needs.
+func listDevices(t *testing.T) []domain.Device {
+	t.Helper()
+	var listed []jsonapi.Device
+	if err := json.Unmarshal(runJSON(t, "list"), &listed); err != nil {
+		t.Fatal(err)
+	}
+	devices := make([]domain.Device, len(listed))
+	for i, d := range listed {
+		devices[i] = domain.Device{ID: d.ID, Name: d.Name, Paired: d.Paired, Connected: d.Connected, PossibleMatches: d.PossibleMatches}
+		for _, e := range d.Endpoints {
+			devices[i].Endpoints = append(devices[i].Endpoints, domain.Endpoint{ID: e.ID, Transport: domain.Transport(e.Transport), Address: e.Address})
+		}
+	}
+	return devices
 }

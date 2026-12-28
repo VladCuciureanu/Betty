@@ -1,0 +1,105 @@
+package domain
+
+import (
+	"slices"
+	"strings"
+)
+
+// Resolve returns the device that query names. Query may be, in order of
+// precedence:
+//
+//  1. a device ID;
+//  2. a Bluetooth address of any of the device's endpoints, in any common
+//     notation;
+//  3. an exact name;
+//  4. a case-insensitive name;
+//  5. a case-insensitive substring of a name.
+//
+// The first step with a match decides. When that step matches more than one
+// device, Resolve reports device_ambiguous instead of choosing, unless every
+// other match is a known possible match of one paired or connected device.
+func Resolve(devices []Device, query string) (Device, error) {
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return Device{}, NewError(CodeUsage, "a device is required")
+	}
+	steps := []func(Device) bool{
+		func(d Device) bool { return d.ID == query },
+		func(d Device) bool { return hasAddress(d, NormalizeAddress(query)) },
+		func(d Device) bool { return d.Name == query },
+		func(d Device) bool { return strings.EqualFold(d.Name, query) },
+		func(d Device) bool { return strings.Contains(strings.ToLower(d.Name), strings.ToLower(query)) },
+	}
+	for _, matches := range steps {
+		var found []Device
+		for _, d := range devices {
+			if matches(d) {
+				found = append(found, d)
+			}
+		}
+		switch {
+		case len(found) == 1:
+			return found[0], nil
+		case len(found) > 1:
+			if preferred, ok := preferredRelated(found); ok {
+				return preferred, nil
+			}
+			return Device{}, ambiguous(query, found)
+		}
+	}
+	return Device{}, NewError(CodeNotFound, "no device matches %q", query)
+}
+
+// NormalizeAddress returns a 48-bit Bluetooth address in upper-case,
+// colon-separated form, or "" when value is not one. ParseAddress decides
+// which spellings are addresses.
+func NormalizeAddress(value string) string {
+	address, ok := ParseAddress(value)
+	if !ok {
+		return ""
+	}
+	return address.String()
+}
+
+func hasAddress(d Device, address string) bool {
+	if address == "" {
+		return false
+	}
+	for _, endpoint := range d.Endpoints {
+		if NormalizeAddress(endpoint.Address) == address {
+			return true
+		}
+	}
+	return false
+}
+
+// preferredRelated returns the paired or connected match that every other
+// match names as a possible match of the same physical device.
+func preferredRelated(matches []Device) (Device, bool) {
+	for _, candidate := range matches {
+		if !candidate.Paired && !candidate.Connected {
+			continue
+		}
+		allRelated := true
+		for _, other := range matches {
+			if other.ID != candidate.ID && !slices.Contains(other.PossibleMatches, candidate.ID) {
+				allRelated = false
+				break
+			}
+		}
+		if allRelated {
+			return candidate, true
+		}
+	}
+	return Device{}, false
+}
+
+func ambiguous(query string, matches []Device) error {
+	details := AmbiguityDetails{Query: query}
+	for _, d := range matches {
+		details.Matches = append(details.Matches, Match{ID: d.ID, Name: d.Name, Paired: d.Paired, Connected: d.Connected})
+	}
+	e := NewError(CodeAmbiguous, "%d devices match %q; use a device ID or address", len(matches), query)
+	e.Details = details
+	return e
+}

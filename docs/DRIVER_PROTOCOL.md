@@ -207,6 +207,25 @@ When a driver misses its deadline, Betty kills it and reports `timeout`.
 | `property` | string | `get`, `set`, `watch` | Property name. |
 | `value` | any JSON | `set` | Value to write. |
 | `devices` | array of [Device](#device) | all | Every device Betty currently knows. For `get` and `set` it includes the target. |
+| `host` | object | all, optional | What Betty can do for the driver on this machine. See below. Older versions of Betty omit it. |
+
+`host.unavailable` lists the [host call](#8-host-calls) channels Betty knows
+it cannot open on this machine, so a driver need not try them, or advertise a
+capability that needs one:
+
+```json
+"host":{"unavailable":[{"channel":"l2cap","psm":4097,"reason":"macOS does not permit third-party apps to open the Apple audio control channel (PSM 0x1001)"}]}
+```
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `channel` | string | `l2cap`, `rfcomm`, `gatt`, or `hid`: the host call family, named as its permission. |
+| `psm` | integer | For `l2cap`, narrows the entry to one PSM. Absent or `0` covers every PSM. |
+| `reason` | string | Why, for people. A driver can use it as a capability's `reason`. |
+
+A channel that is not listed may still fail to open. Betty can learn of a
+refusal only when it happens, and then lists the channel in later requests.
+Drivers SHOULD decide from `host`, not from the operating system they run on.
 
 ### `inspect`
 
@@ -217,9 +236,11 @@ change device state: it runs for every `bt scan`, `bt list`, and device lookup.
 ### `get`
 
 Read `property` from `device_id`. If you don't handle this device or property,
-respond with no enrichments, not an error, so another driver can try.
-Otherwise respond with an enrichment for `device_id` whose `properties`
-contains `property`.
+respond with no enrichments, not an error, so another driver can try. If a
+driver whose `match` hints accept the device answers this way and no other
+driver provides the property, Betty reports it as unsupported at once rather
+than scanning for the device again. Otherwise respond with an enrichment for
+`device_id` whose `properties` contains `property`.
 
 ### `set`
 
@@ -253,7 +274,9 @@ driver's stdin or killing it, and runs each watch on its own process.
 
 A driver that can't watch the property responds with no enrichments, or with
 `unsupported` for a method it doesn't know, before sending any event; Betty
-then asks the next driver, and polls `get` when none takes the watch.
+then asks the next driver, and polls `get` when none takes the watch. A
+driver that sends neither an event nor a response within 5 seconds is stopped
+and counts as declining.
 
 ## 6. Responses to Betty
 
@@ -299,6 +322,7 @@ What Betty tells a driver about a device.
 | `connected` | boolean | Connected through the operating system. |
 | `rssi` | integer | Signal strength in dBm, when recently seen. |
 | `services` | array of strings | Advertised or SDP service UUIDs. Letter case and hyphenation vary; normalize before comparing. |
+| `vendor_id`, `product_id` | integer | The device's Device ID record, when the OS reports it (on macOS, from `system_profiler`). The vendor ID may be a Bluetooth SIG company ID or a USB vendor ID, so match hints don't compare it with `company_ids`. |
 | `manufacturer_data` | array of `{company_id, data}` | Advertisement manufacturer data. `company_id` is the Bluetooth SIG company identifier as an integer; `data` is lowercase hex. |
 | `service_data` | array of `{uuid, data}` | Advertisement service data; `data` is lowercase hex. |
 | `endpoints` | array of `{id, transport, address}` | Observations of this device. `transport` is `os`, `ble`, or `classic`. |
@@ -372,8 +396,11 @@ Name genuinely vendor-specific properties `<vendor>.<name>`, for example
 Betty project rather than invented by individual drivers.
 
 Report a capability as `planned` until it is implemented and validated on real
-hardware. Never return an estimate when an exact value was requested and is
-unavailable; return an error instead.
+hardware. When an exact value is unavailable, a driver MAY return an estimate
+it already has, marked `estimated` with its `resolution`, and `correlated` when
+it was read from a nearby endpoint; Betty prefers any exact reading of the
+same property over it. A driver MUST NOT present an estimate as exact; with
+no value at all, it returns an error.
 
 ## 8. Host calls
 
@@ -463,6 +490,7 @@ GATT calls:
 | `authentication_failed` | Pairing or protocol authentication failed. | 8 |
 | `interaction_required` | The user must act, for example on an OS prompt. | 8 |
 | `timeout` | The device did not answer in time. Retryable. | 9 |
+| `canceled` | The command was interrupted. Betty sends it for a host call it stopped; pass it on. | 130 |
 | `internal` | A driver bug or anything else. | 1 |
 
 When a host call fails, propagate its `error_code` unless you have a more
@@ -491,8 +519,12 @@ HID calls:
 ## 10. How Betty uses driver results
 
 - Betty runs drivers in ascending order of manifest ID and merges their
-  enrichments into its device list. When two drivers report the same property
-  or capability, the later driver wins.
+  enrichments into its device list. When two drivers report the same
+  capability, the later driver wins. A property replaces the current value
+  only when it is as trustworthy: a value read from the device itself beats
+  one marked `correlated`, and, between those, an exact value beats one marked
+  `estimated`. So a driver's estimate never hides the operating system's exact
+  battery reading. Among equals, the later source wins.
 - If a driver fails or times out during an `inspect`, Betty ignores that
   driver's result for the command and continues with the next driver.
 - For `get` and `set`, Betty asks every driver. The request counts as handled
@@ -507,7 +539,8 @@ HID calls:
   `inspect` of purpose `list`. Only when that is not enough does it scan and
   repeat the `inspect`, now with purpose `scan`, and then the `get` or `set`.
   It scans when the device is not among the known devices, when no driver
-  supplies the property, or when a `get` fails, so a driver that needs
+  supplies the property and none whose hints match declined it, or when a
+  `get` fails, so a driver that needs
   advertisement data, which only a scan provides, receives it on the second
   attempt. A failed `set` is never repeated.
 - `bt watch` resolves the device once, then repeats the `get` every 2 seconds

@@ -126,6 +126,10 @@
           },
           "type": "array"
         },
+        "product_id": {
+          "minimum": 0,
+          "type": "integer"
+        },
         "rssi": {
           "type": "integer"
         },
@@ -140,6 +144,10 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "vendor_id": {
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
@@ -219,6 +227,7 @@
         "device_disconnected",
         "driver_required",
         "timeout",
+        "canceled",
         "internal"
       ],
       "type": "string"
@@ -300,6 +309,17 @@
         "characteristic_uuid",
         "data"
       ],
+      "type": "object"
+    },
+    "HostInfo": {
+      "properties": {
+        "unavailable": {
+          "items": {
+            "$ref": "#/$defs/UnavailableChannel"
+          },
+          "type": "array"
+        }
+      },
       "type": "object"
     },
     "Identification": {
@@ -599,6 +619,9 @@
           },
           "type": "array"
         },
+        "host": {
+          "$ref": "#/$defs/HostInfo"
+        },
         "id": {
           "type": "string"
         },
@@ -713,6 +736,31 @@
       "required": [
         "key",
         "value"
+      ],
+      "type": "object"
+    },
+    "UnavailableChannel": {
+      "properties": {
+        "channel": {
+          "enum": [
+            "l2cap",
+            "rfcomm",
+            "gatt",
+            "hid"
+          ],
+          "type": "string"
+        },
+        "psm": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "channel",
+        "reason"
       ],
       "type": "object"
     }

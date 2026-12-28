@@ -37,7 +37,8 @@ Clients should ignore fields they don't recognize.
 Codes: `usage`, `device_not_found`, `device_ambiguous`, `unsupported`,
 `driver_required`, `permission_denied`, `bluetooth_unavailable`,
 `device_disconnected`, `authentication_failed`, `interaction_required`,
-`timeout`, `canceled`, and `internal`.
+`timeout`, `canceled`, and `internal`. `internal` means a bug in Betty, never
+a problem with the device or the system; please report it.
 
 ## Warnings and diagnostics
 
@@ -81,9 +82,13 @@ when nothing is found. `inspect` returns one device.
 - `identification`, `properties`, and `capabilities` come from drivers and
   from standard sources. A capability whose `status` is not `available` must
   not be offered to users.
-- Optional fields, such as `rssi`, `services`, `manufacturer_data`,
-  `service_data`, `information`, `possible_matches`, and `last_seen_at`, are
-  omitted when unknown.
+- Optional fields, such as `rssi`, `vendor_id`, `product_id`, `services`,
+  `manufacturer_data`, `service_data`, `information`, `possible_matches`, and
+  `last_seen_at`, are omitted when unknown.
+- `vendor_id` and `product_id` are integers from the device's Device ID
+  record. Only macOS reports them today, read from `system_profiler`. The
+  vendor ID may be a Bluetooth SIG company ID (Apple is `76`, `0x004C`) or a
+  USB vendor ID.
 
 ### Properties: `get`, `set`, `watch`
 
@@ -98,6 +103,7 @@ when nothing is found. `inspect` returns one device.
 | `estimated` | Whether the value is approximate. |
 | `resolution` | For an estimate, its step size in the value's unit. |
 | `correlated` | Present and `true` when the value was read from a nearby endpoint that probably belongs to the device, listed in its `possible_matches`, rather than from the device itself. |
+| `source` | Present when Betty knows what reported the value: `{"kind":"system"}` for the operating system, `{"kind":"gatt"}` for a standard GATT service, or `{"kind":"driver","driver":"<id>"}`. Device `properties` carry it too. |
 | `event` | `watch` only: `snapshot` for the first value, `changed` for each later one. |
 
 `set` returns the value read back from the device after writing, not the value

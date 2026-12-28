@@ -200,14 +200,8 @@ func (s *sonySession) close() {
 func (s *sonySession) send(dataType byte, payload []byte) error {
 	frame := encodeSonyFrame(dataType, s.sequence, payload)
 	s.sequence ^= 1
-	written, err := s.host.WriteRFCOMM(s.channelID, frame)
-	if err != nil {
-		return err
-	}
-	if written != len(frame) {
-		return fmt.Errorf("short Sony RFCOMM write: wrote %d of %d bytes", written, len(frame))
-	}
-	return nil
+	_, err := s.host.WriteRFCOMM(s.channelID, frame)
+	return err
 }
 
 // receive returns the next frame that isn't an acknowledgement, and
@@ -252,14 +246,8 @@ func (s *sonySession) receive(timeoutMS int) (sonyFrame, error) {
 
 func (s *sonySession) sendWithSequence(dataType, sequence byte, payload []byte) error {
 	frame := encodeSonyFrame(dataType, sequence, payload)
-	written, err := s.host.WriteRFCOMM(s.channelID, frame)
-	if err != nil {
-		return err
-	}
-	if written != len(frame) {
-		return fmt.Errorf("short Sony RFCOMM write")
-	}
-	return nil
+	_, err := s.host.WriteRFCOMM(s.channelID, frame)
+	return err
 }
 
 func (s *sonySession) query(payload []byte, opcode, subtype byte) ([]byte, error) {
@@ -275,7 +263,17 @@ func (s *sonySession) query(payload []byte, opcode, subtype byte) ([]byte, error
 			return frame.Payload, nil
 		}
 	}
-	return nil, fmt.Errorf("Sony device did not return response 0x%02x/0x%02x", opcode, subtype)
+	return nil, fmt.Errorf("%w 0x%02x/0x%02x", errNoReply, opcode, subtype)
+}
+
+// errNoReply is a query the device answered only with other messages: it
+// does not support that query, as opposed to a failed link.
+var errNoReply = errors.New("Sony device did not return response")
+
+// unanswered reports whether err means the device didn't answer a query,
+// with other messages or with silence, rather than that the link failed.
+func unanswered(err error) bool {
+	return errors.Is(err, errNoReply) || protocol.IsCode(err, protocol.CodeTimeout)
 }
 
 func readSonyBattery(host *protocol.Session, deviceID string, version sonyProtocol) (sonyBattery, error) {
@@ -290,24 +288,35 @@ func readSonyBattery(host *protocol.Session, deviceID string, version sonyProtoc
 	if err := initializeSonySession(session); err != nil {
 		return sonyBattery{}, err
 	}
-	if reply, err := session.query([]byte{0x22, 0x00}, 0x23, 0x00); err == nil {
+	// A single battery first, then earbuds and case. Only a query the
+	// device doesn't answer moves on; a failed link ends the read.
+	reply, err := session.query([]byte{0x22, 0x00}, 0x23, 0x00)
+	if err == nil {
 		return parseSonyBattery(0x00, reply)
 	}
-	var battery sonyBattery
-	if reply, err := session.query([]byte{0x22, 0x09}, 0x23, 0x09); err == nil {
-		parsed, parseErr := parseSonyBattery(0x09, reply)
-		if parseErr == nil {
-			battery.Left, battery.Right = parsed.Left, parsed.Right
-		}
+	if !unanswered(err) {
+		return sonyBattery{}, err
 	}
-	if reply, err := session.query([]byte{0x22, 0x0a}, 0x23, 0x0a); err == nil {
-		parsed, parseErr := parseSonyBattery(0x0a, reply)
-		if parseErr == nil {
-			battery.Case = parsed.Case
+	silence := err
+	var battery sonyBattery
+	for _, subtype := range []byte{0x09, 0x0a} {
+		reply, err := session.query([]byte{0x22, subtype}, 0x23, subtype)
+		if unanswered(err) {
+			continue
+		}
+		if err != nil {
+			return sonyBattery{}, err
+		}
+		if parsed, err := parseSonyBattery(subtype, reply); err == nil {
+			if subtype == 0x09 {
+				battery.Left, battery.Right = parsed.Left, parsed.Right
+			} else {
+				battery.Case = parsed.Case
+			}
 		}
 	}
 	if battery.Left == nil && battery.Right == nil && battery.Case == nil {
-		return sonyBattery{}, fmt.Errorf("Sony device did not report battery state")
+		return sonyBattery{}, fmt.Errorf("Sony device did not report battery state: %w", silence)
 	}
 	return battery, nil
 }

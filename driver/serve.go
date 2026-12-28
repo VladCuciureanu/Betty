@@ -1,6 +1,7 @@
 package driver
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -58,6 +59,10 @@ type PropertyRequest struct {
 // DecodeValue unmarshals the requested value into v and reports a CodeUsage
 // error when it does not have the expected JSON type.
 func (r PropertyRequest) DecodeValue(v any) error {
+	// JSON null would leave v at its zero value, which looks like a choice.
+	if trimmed := bytes.TrimSpace(r.Value); len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return Errorf(CodeUsage, "no value given for %s", r.Property)
+	}
 	if err := json.Unmarshal(r.Value, v); err != nil {
 		return Errorf(CodeUsage, "invalid value for %s", r.Property)
 	}
@@ -99,17 +104,17 @@ func (d Driver) Run(args []string, in io.Reader, out io.Writer) error {
 	}
 	session := NewSession(in, out)
 	for {
-		request, err := session.Receive()
+		request, err := session.receive()
 		if errors.Is(err, io.EOF) {
 			return nil
 		}
 		if err != nil {
-			_ = session.Respond(errorResponse(Errorf(CodeUsage, "invalid request: %v", err)))
+			_ = session.respond(errorResponse(Errorf(CodeUsage, "invalid request: %v", err)))
 			return err
 		}
 		response := d.handle(session, request)
 		response.ID = request.ID
-		if err := session.Respond(response); err != nil {
+		if err := session.respond(response); err != nil {
 			return err
 		}
 	}
@@ -123,6 +128,9 @@ func (d Driver) handle(host *Session, request Request) (response Response) {
 	}()
 	if request.Protocol != Version {
 		return errorResponse(Errorf(CodeUnsupported, "driver protocol %d is unsupported; this driver speaks %d", request.Protocol, Version))
+	}
+	if host != nil {
+		host.host = request.Host
 	}
 	switch request.Method {
 	case MethodInspect:

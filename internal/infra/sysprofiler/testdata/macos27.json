@@ -1,0 +1,42 @@
+{
+  "SPBluetoothDataType" : [
+    {
+      "controller_properties" : {
+        "controller_address" : "00:11:22:33:44:55",
+        "controller_chipset" : "BCM_4387",
+        "controller_state" : "attrib_on",
+        "controller_vendorID" : "0x004C (Apple)"
+      },
+      "device_connected" : [
+        {
+          "Alex’s AirPods Pro" : {
+            "device_address" : "02:AB:CD:EF:00:01",
+            "device_batteryLevelCase" : "37%",
+            "device_batteryLevelLeft" : "99%",
+            "device_batteryLevelRight" : "100%",
+            "device_caseVersion" : "9B47",
+            "device_firmwareVersion" : "9B47",
+            "device_minorType" : "Headphones",
+            "device_productID" : "0x2024",
+            "device_rssi" : "-47",
+            "device_serialNumber" : "SERIAL0000",
+            "device_serialNumberLeft" : "SERIALLEFT00",
+            "device_serialNumberRight" : "SERIALRIGHT0",
+            "device_services" : "0x980019 < HFP AVRCP A2DP AACP GATT ACL >",
+            "device_vendorID" : "0x004C"
+          }
+        }
+      ],
+      "device_not_connected" : [
+        {
+          "Living Room" : {
+            "device_address" : "02:AB:CD:EF:00:02",
+            "device_minorType" : "Speaker",
+            "device_productID" : "0x2021",
+            "device_vendorID" : "0x0057 (JBL)"
+          }
+        }
+      ]
+    }
+  ]
+}

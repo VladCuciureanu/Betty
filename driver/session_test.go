@@ -16,7 +16,7 @@ func TestSessionHostCall(t *testing.T) {
 	go func() {
 		_ = hostEncoder.Encode(Request{Protocol: Version, Type: TypeRequest, ID: "request-1", Method: "inspect"})
 	}()
-	request, err := session.Receive()
+	request, err := session.receive()
 	if err != nil || request.ID != "request-1" {
 		t.Fatalf("request=%#v err=%v", request, err)
 	}
@@ -105,5 +105,43 @@ func TestGATTWrappersSendTheirParameters(t *testing.T) {
 	}
 	if params := <-got; params["subscription_id"] != "gatt-1" || params["timeout_ms"] != nil {
 		t.Fatalf("next params=%v", params)
+	}
+}
+
+func TestUnavailableMatchesTheChannelAndPSM(t *testing.T) {
+	s := &Session{host: &HostInfo{Unavailable: []UnavailableChannel{
+		{Channel: PermissionL2CAP, PSM: 0x1001, Reason: "no AAP"},
+		{Channel: PermissionHID, Reason: "no HID"},
+	}}}
+	for _, c := range []struct {
+		channel string
+		psm     uint16
+		reason  string
+		ok      bool
+	}{
+		{PermissionL2CAP, 0x1001, "no AAP", true},
+		{PermissionL2CAP, 0x0019, "", false},
+		{PermissionHID, 0, "no HID", true},
+		{PermissionRFCOMM, 0, "", false},
+	} {
+		if reason, ok := s.Unavailable(c.channel, c.psm); reason != c.reason || ok != c.ok {
+			t.Errorf("Unavailable(%s, %#x) = %q, %t", c.channel, c.psm, reason, ok)
+		}
+	}
+	if _, ok := (&Session{}).Unavailable(PermissionL2CAP, 0x1001); ok {
+		t.Error("a host that says nothing ruled out a channel")
+	}
+}
+
+func TestEveryRequestUpdatesWhatTheHostSays(t *testing.T) {
+	s := &Session{}
+	info := &HostInfo{Unavailable: []UnavailableChannel{{Channel: PermissionGATT, Reason: "off"}}}
+	Driver{Manifest: Manifest{ID: "test/x"}}.handle(s, Request{Protocol: Version, Method: MethodInspect, Host: info})
+	if _, ok := s.Unavailable(PermissionGATT, 0); !ok {
+		t.Fatal("the request's host info was not kept")
+	}
+	Driver{Manifest: Manifest{ID: "test/x"}}.handle(s, Request{Protocol: Version, Method: MethodInspect})
+	if _, ok := s.Unavailable(PermissionGATT, 0); ok {
+		t.Fatal("a request without host info kept the previous one")
 	}
 }

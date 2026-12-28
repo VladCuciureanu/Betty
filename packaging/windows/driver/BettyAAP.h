@@ -25,7 +25,7 @@ DEFINE_GUID(GUID_DEVINTERFACE_BETTY_AAP,
 
 // The I/O manager checks these access bits against the handle's granted
 // access, which the device's security descriptor (see BettyAAP.inf) limits
-// to SYSTEM, administrators and interactive users. internal/l2cap mirrors
+// to SYSTEM, administrators and interactive users. internal/infra/l2cap mirrors
 // these values.
 #define IOCTL_BETTY_CONNECT     CTL_CODE(FILE_DEVICE_BETTY, 0x800, METHOD_BUFFERED, FILE_READ_DATA | FILE_WRITE_DATA)
 #define IOCTL_BETTY_DISCONNECT  CTL_CODE(FILE_DEVICE_BETTY, 0x801, METHOD_BUFFERED, FILE_READ_DATA | FILE_WRITE_DATA)

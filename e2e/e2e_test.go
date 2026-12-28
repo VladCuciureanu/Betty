@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/vladcuciureanu/betty/internal/domain"
+	"github.com/vladcuciureanu/betty/internal/presentation/jsonapi"
 )
 
 const (
@@ -37,7 +38,7 @@ type mutation struct {
 
 func TestScanFindsABLEDevice(t *testing.T) {
 	p := startPeer(t, "sensor:Betty Sensor")
-	var devices []domain.Device
+	var devices []jsonapi.Device
 	ok(t, &devices, "scan")
 	for _, d := range devices {
 		if d.Name == p.device(0).Name {
@@ -121,7 +122,7 @@ func TestADroppedLinkEndsAGATTWatch(t *testing.T) {
 	if ctx.Err() != nil {
 		t.Fatal("the watch kept running after the device dropped the link")
 	}
-	if want := domain.ExitCode(domain.NewError(domain.CodeDisconnected, "")); r.code != want {
+	if want := 7; r.code != want { // device_disconnected
 		t.Fatalf("exit %d, want %d (device_disconnected)\n%s", r.code, want, r.stderr)
 	}
 }
@@ -206,7 +207,7 @@ func TestSonyBatteryThroughTheDriver(t *testing.T) {
 
 func assertPaired(t *testing.T, address string) {
 	t.Helper()
-	var d domain.Device
+	var d jsonapi.Device
 	ok(t, &d, "inspect", address)
 	if !d.Paired {
 		t.Fatalf("%s is not paired", address)
@@ -215,7 +216,7 @@ func assertPaired(t *testing.T, address string) {
 
 func connected(t *testing.T, address string) bool {
 	t.Helper()
-	var d domain.Device
+	var d jsonapi.Device
 	ok(t, &d, "inspect", address)
 	return d.Connected
 }
@@ -224,7 +225,7 @@ func waitConnected(t *testing.T, address string) {
 	t.Helper()
 	deadline := time.Now().Add(20 * time.Second)
 	for {
-		var d domain.Device
+		var d jsonapi.Device
 		ok(t, &d, "inspect", address)
 		if d.Connected {
 			return

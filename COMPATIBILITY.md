@@ -21,7 +21,7 @@ and platform-local; they are not portable Bluetooth addresses.
 
 | Driver | Platform | OS build | Adapter | Device / firmware | Battery | Controls | Identity confidence | Evidence / limitation |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Apple Audio | macOS | Not tested | Not tested | Not tested | Not tested | Not supported | Not tested | Encrypted BLE requires authorized System-keychain keys; AAP PSM is unavailable to third-party apps. |
+| Apple Audio | macOS | 27.0.1 | Built-in (model not recorded) | AirPods Pro (2nd generation, USB-C), connected | Left/right from IOBluetooth; case from `system_profiler` | Not supported | Not tested | Encrypted BLE requires authorized System-keychain keys. AAP refused: `openL2CAPChannelSync` to PSM `0x1001` returns `kIOReturnError` (`0xe00002bc`), and an async open never completes. SDP (PSM `0x0001`) and AVRCP (`0x0017`) to the same AirPods fail the same way, in and out of a sandbox, so macOS refuses outgoing Classic L2CAP to them in general, not AAP alone. Manual run, 2026-12-18 ([#18](https://github.com/VladCuciureanu/Betty/issues/18)). |
 | Apple Audio | Linux | Not tested | Not tested | Not tested | Not tested | Planned | Not tested | Native AAP hardware validation required. |
 | Apple Audio | Windows | Not tested | Not tested | Not tested | Not tested | Not supported | Not tested | Windows exposes the AAP channel only to signed kernel-mode drivers; battery comes from advertisements, exact after key import. |
 | Sony Headphones | macOS | Not tested | Not tested | Not tested | Not tested | Planned | Not tested | Native RFCOMM hardware validation required. |

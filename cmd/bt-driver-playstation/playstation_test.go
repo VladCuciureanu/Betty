@@ -87,3 +87,24 @@ func TestEveryControllerHasAFamily(t *testing.T) {
 		}
 	}
 }
+
+func TestOnlyPossiblePlayStationControllersAreOpened(t *testing.T) {
+	sony, microsoft, dualSense := uint16(sonyVendorID), uint16(0x045e), uint16(0)
+	for id := range controllers {
+		dualSense = id
+		break
+	}
+	for _, c := range []struct {
+		device protocol.Device
+		want   bool
+	}{
+		{protocol.Device{Name: "Wireless Controller"}, true},
+		{protocol.Device{Name: "Xbox Wireless Controller"}, false},
+		{protocol.Device{Name: "Wireless Controller", VendorID: &sony, ProductID: &dualSense}, true},
+		{protocol.Device{Name: "Wireless Controller", VendorID: &microsoft, ProductID: &dualSense}, false},
+	} {
+		if got := mayBePlayStation(c.device); got != c.want {
+			t.Errorf("%+v: got %t", c.device, got)
+		}
+	}
+}

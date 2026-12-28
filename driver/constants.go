@@ -68,7 +68,10 @@ const (
 	CodeDeviceDisconnected   ErrorCode = "device_disconnected"
 	CodeDriverRequired       ErrorCode = "driver_required"
 	CodeTimeout              ErrorCode = "timeout"
-	CodeInternal             ErrorCode = "internal"
+	// CodeCanceled is a host call Betty stopped because the command was
+	// interrupted. A driver passes it on; there is nothing to retry.
+	CodeCanceled ErrorCode = "canceled"
+	CodeInternal ErrorCode = "internal"
 )
 
 // ErrorCodes lists every code defined by protocol version 1.
@@ -76,7 +79,7 @@ var ErrorCodes = []ErrorCode{
 	CodeUsage, CodeDeviceNotFound, CodeDeviceAmbiguous, CodeUnsupported,
 	CodePermissionDenied, CodeBluetoothUnavailable, CodeAuthenticationFailed,
 	CodeInteractionRequired, CodeDeviceDisconnected, CodeDriverRequired,
-	CodeTimeout, CodeInternal,
+	CodeTimeout, CodeCanceled, CodeInternal,
 }
 
 // Shared property names. A driver reports a property under one of these names

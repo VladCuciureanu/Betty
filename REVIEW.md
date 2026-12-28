@@ -9,6 +9,14 @@ every high-severity finding against the source myself. A **✓** marks a finding
 I confirmed by reading the code or running `bt`. **(hw)** marks a finding that
 depends on OS API behavior and needs a hardware run to confirm.
 
+Paths follow the layout of [ARCHITECTURE.md](docs/ARCHITECTURE.md): the
+infrastructure packages moved under `internal/infra` (`backend` is now
+`platform`, `driver` is `drivers`, `hidbattery` is `battery`), `output`
+became `internal/presentation/cli`, `resolver` became part of
+`internal/domain`, and the old `internal/app` was split between
+`internal/app` and `internal/presentation`. Line numbers are those of the
+reviewed commit.
+
 `go vet` (linux, windows) and `go test ./...` pass. After stripping the CRLF
 line endings, `gofmt` is clean.
 
@@ -39,20 +47,20 @@ than rough.
 
 | # | Problem | Where |
 | --- | --- | --- |
-| 1 | **Fixed** (legacy IDs removed entirely). ✓ **A driver can read another driver's private storage.** A manifest may claim any `legacy_ids`; the host then serves that driver's storage as a fallback and hides the real driver. A third-party driver declaring `"legacy_ids":["official/apple-audio"]` reads the AirPods encryption keys. | `internal/driver/manager.go` `storageGet`, `storageSet`, `List`, `validateManifest` |
+| 1 | **Fixed** (legacy IDs removed entirely). ✓ **A driver can read another driver's private storage.** A manifest may claim any `legacy_ids`; the host then serves that driver's storage as a fallback and hides the real driver. A third-party driver declaring `"legacy_ids":["official/apple-audio"]` reads the AirPods encryption keys. | `internal/infra/drivers/manager.go` `storageGet`, `storageSet`, `List`, `validateManifest` |
 | 2 | **Fixed** (INF security descriptor allowing only SYSTEM, administrators and interactive users; read/write IOCTL access bits; CONNECT limited to the PDO's BTHENUM address; needs hardware validation). ✓ **The Windows kernel driver has no access control.** All IOCTLs are `FILE_ANY_ACCESS`, there's no SDDL, and `IOCTL_BETTY_CONNECT` accepts any address. Any local user can send raw AAP traffic to any device in range. Don't ship it as is. | `packaging/windows/driver/BettyAAP.h`, `Driver.c` |
-| 3 | **Fixed.** ✓ **Same-name devices resolve at random.** The exact-name pass returns the first match and never reports ambiguity. The scan merge never joins a device's OS entry with its BLE entry, so on this machine `55" OLED` appears as both `windows:04:E4:…` and `ble:04:E4:…`. Which one `bt get`/`connect` acts on depends on goroutine timing. | `internal/resolver/resolver.go:19`, `internal/app/app.go` `merge`/`sameEndpoint` |
-| 4 | **Fixed** (hw: the packed layout is unit-tested, a real connect is not). ✓ **Windows RFCOMM uses the wrong socket-address layout.** `SOCKADDR_BTH` is a packed 30-byte struct with the address at offset 2. The Go struct pads the address to offset 8, and a unit test locks that in. Every connect goes to the wrong address. (hw) | `internal/rfcomm/rfcomm_windows.go:61` |
-| 5 | **Fixed.** ✓ **The macOS transports have a use-after-free on cancel.** `defer C.free(cAddress)` runs while the open goroutine is still inside the C call that reads the string. | `internal/l2cap/l2cap_darwin.go:30`, `internal/rfcomm/rfcomm_darwin.go` |
-| 6 | **Fixed** (hw): the loop honors the deadline and cancellation and calls `[pair stop]`, a nil device reports `device_not_found`, and PIN, confirmation and passkey callbacks prompt through the pairing agent. ✓ **macOS pairing can spin forever.** The run-loop wait has no timeout and never calls `[pair stop]`. A nil device makes `start` return success and the loop never ends. Passkey/confirmation callbacks aren't implemented. (hw) | `internal/backend/bridge_darwin.m:27` |
-| 7 | **Fixed.** ✓ **A cancelled BLE connect leaks a live connection.** The connect goroutine keeps running and nobody disconnects its result. | `internal/ble/ble.go:124` |
-| 8 | **Fixed.** ✓ **The driver host can leak or hang child processes.** Early returns skip `cmd.Wait()`. The host never drains stdout or sets `WaitDelay`. There's no per-driver timeout, so one slow driver uses up the whole command's time. Reads from drivers have no size limit. (A reviewer also said `bt watch` has no deadline; that was wrong, because each watch round runs under `--timeout`.) | `internal/driver/manager.go` `call` |
-| 9 | **Fixed.** ✓ **The driver host accepts any non-host message as the final response.** `type` and `id` are never checked, so a stray line ends the session as an empty success. | `internal/driver/manager.go` `call` |
+| 3 | **Fixed.** ✓ **Same-name devices resolve at random.** The exact-name pass returns the first match and never reports ambiguity. The scan merge never joins a device's OS entry with its BLE entry, so on this machine `55" OLED` appears as both `windows:04:E4:…` and `ble:04:E4:…`. Which one `bt get`/`connect` acts on depends on goroutine timing. | `internal/domain/resolver.go:19`, `internal/app/app.go` `merge`/`sameEndpoint` |
+| 4 | **Fixed** (hw: the packed layout is unit-tested, a real connect is not). ✓ **Windows RFCOMM uses the wrong socket-address layout.** `SOCKADDR_BTH` is a packed 30-byte struct with the address at offset 2. The Go struct pads the address to offset 8, and a unit test locks that in. Every connect goes to the wrong address. (hw) | `internal/infra/rfcomm/rfcomm_windows.go:61` |
+| 5 | **Fixed.** ✓ **The macOS transports have a use-after-free on cancel.** `defer C.free(cAddress)` runs while the open goroutine is still inside the C call that reads the string. | `internal/infra/l2cap/l2cap_darwin.go:30`, `internal/infra/rfcomm/rfcomm_darwin.go` |
+| 6 | **Fixed** (hw): the loop honors the deadline and cancellation and calls `[pair stop]`, a nil device reports `device_not_found`, and PIN, confirmation and passkey callbacks prompt through the pairing agent. ✓ **macOS pairing can spin forever.** The run-loop wait has no timeout and never calls `[pair stop]`. A nil device makes `start` return success and the loop never ends. Passkey/confirmation callbacks aren't implemented. (hw) | `internal/infra/platform/bridge_darwin.m:27` |
+| 7 | **Fixed.** ✓ **A cancelled BLE connect leaks a live connection.** The connect goroutine keeps running and nobody disconnects its result. | `internal/infra/ble/ble.go:124` |
+| 8 | **Fixed.** ✓ **The driver host can leak or hang child processes.** Early returns skip `cmd.Wait()`. The host never drains stdout or sets `WaitDelay`. There's no per-driver timeout, so one slow driver uses up the whole command's time. Reads from drivers have no size limit. (A reviewer also said `bt watch` has no deadline; that was wrong, because each watch round runs under `--timeout`.) | `internal/infra/drivers/manager.go` `call` |
+| 9 | **Fixed.** ✓ **The driver host accepts any non-host message as the final response.** `type` and `id` are never checked, so a stray line ends the session as an empty success. | `internal/infra/drivers/manager.go` `call` |
 | 10 | **Fixed** (a key applies only if its IRK resolves the advertiser's private address, where visible, and its decrypted levels agree with the advertisement's unencrypted estimates). ✓ **Apple encrypted-battery decryption accepts wrong keys** about 2 times in 256 per key. Keys saved with `ModelID` 0 match every model, so a nearby stranger's AirPods can show an "exact" random battery value. | `cmd/bt-driver-apple-audio/keys.go:83` |
 
 ## Findings by area
 
-### CLI core (`internal/app`, `output`, `resolver`, `domain`)
+### CLI core (now `internal/app`, `internal/presentation`, `internal/domain`)
 
 High:
 
@@ -86,7 +94,7 @@ Idiom:
 
 **Fixed.** Tests miss the resolver's duplicate exact names, `mutate`, `set`, `watch`, `gatt`, cancellation, and exit codes from `Main`.
 
-### OS backends and BLE (`internal/backend`, `ble`, `hidbattery`)
+### OS backends and BLE (`internal/infra/platform`, `ble`, `battery`)
 
 High:
 
@@ -105,7 +113,7 @@ Medium:
 - **Fixed** (hw for the disconnect watch). BLE scan keeps only the last advertisement per device, so a packet without a name resets the name to the address. GATT `watch` never notices a disconnect.
 - **Fixed.** On Linux, the retry branch in the state-polling loop can never run, and `errorAs` reimplements `errors.As`. The adapter is chosen in random map order.
 
-### Transports and kernel driver (`internal/l2cap`, `rfcomm`, `packaging/windows/driver`)
+### Transports and kernel driver (`internal/infra/l2cap`, `rfcomm`, `packaging/windows/driver`)
 
 High, beyond the "Fix first" items:
 
@@ -124,10 +132,10 @@ Medium:
 - **Fixed** (the host reads each instance's bound address and connects only through the matching one). The Go side sends `CONNECT` to every kernel-driver instance, so it can connect through an instance bound to a different headset.
 - **Fixed** (a channel is held open for the whole read or write; Close shuts the socket down to wake it, waits, then closes). On Linux, the fd was read outside the lock, a latent reuse race.
 - **Fixed** (one statement per line; the token stream is unchanged apart from braces around single-statement `if`s). The `.m` files were written as single lines of 400–900 characters.
-- **Fixed** (`internal/btsock` holds the Linux socket I/O and the one address parser; `maxDuration` is the builtin `max`). `waitFD`, the address parsers and `maxDuration` were copied between packages.
+- **Fixed** (`internal/infra/btsock` holds the Linux socket I/O and the one address parser; `maxDuration` is the builtin `max`). `waitFD`, the address parsers and `maxDuration` were copied between packages.
 - **Fixed** (it opens SDP's PSM 1, which every Classic device serves, and skips on Windows). The macOS L2CAP hardware test opened a PSM that the code says macOS always rejects, so it could never pass.
 
-### Driver system (`internal/driver`, `driver`, the drivers)
+### Driver system (`internal/infra/drivers`, `driver`, the drivers)
 
 Beyond the "Fix first" items:
 

@@ -38,7 +38,8 @@ answered, and responses arrive in completion order, so one slow scan or
 pairing never stalls the rest. Bluetooth stacks handle parallel operations on
 one device badly, so Betty queues work per device: operations on one device
 run one at a time, in arrival order, while different devices proceed in
-parallel. Scans run one at a time across the session. An app that prefers
+parallel. Arrival order holds for requests that name the device the same way;
+an app that names one device in several ways should pick one, or wait. Scans run one at a time across the session. An app that prefers
 sequential behavior simply waits for each response.
 
 ### Requests
@@ -61,7 +62,7 @@ for the same command, so the JSON API stays one vocabulary:
 | `gatt.write` | `device`, `characteristic`, `data` (hex), `service` and `without_response` (optional) | as the CLI |
 | `gatt.read_descriptor`, `gatt.write_descriptor` | `device`, `characteristic`, `descriptor`, and `data` (hex) to write | as the CLI |
 | `subscribe` | one of `device` + `property`, `device` + `characteristic`, or `devices: true`; `interval_ms` (optional) | events, then a response when it ends |
-| `cancel` | `request` (an ID) | `cancelled: true`; the cancelled request then responds with `canceled` |
+| `cancel` | `request` (an ID) | `cancelled: true`; the cancelled request then responds with `canceled`. An ID that is not running gets `usage` |
 
 Every request may set `timeout_ms`; the default is `--timeout`, 10 seconds.
 `device` is a query as on the command line (ID, address or name), so
@@ -77,8 +78,10 @@ ambiguity is reported the same way.
 A failed request gets a response with `error`, shaped exactly like the CLI's
 error envelope (`code`, `message`, `retryable`, `details`). A capability that
 needs a connection is refused for a disconnected device with
-`device_disconnected`, as on the command line. Errors never end the session;
-only a malformed line does, with a final `error` response whose `id` is empty.
+`device_disconnected`, as on the command line. Errors never end the session,
+and neither does a malformed line: it gets a `usage` error response, with the
+line's `id` when it has one, and the session reads on. Only a line longer
+than 1 MiB, which cannot be resynchronised, ends the session.
 
 What the CLI prints as warnings on stderr, such as a driver's note that it
 switched a controller's reports, goes in the response's `warnings` array.
@@ -150,21 +153,23 @@ the same messages. That would extend this design, not replace it.
 
 ## Implementation
 
-- `internal/app/serve.go` holds the session loop, a request table keyed by
-  ID, one goroutine per request with its own context, cancelled by `cancel`
-  or EOF, and per-device queues keyed by the device query.
-- Each request runs the CLI command it mirrors on a copy of the application
-  whose renderer captures the result and warnings, so the CLI and the session
-  share one implementation per method. Driver warnings reach the right
-  request through its context.
+- `internal/presentation/serve` holds the session loop, a request table
+  keyed by ID, one goroutine per request with its own context, cancelled by
+  `cancel` or EOF, and per-device queues keyed by the device each query
+  resolves to among the known devices. A subscription takes the queue for
+  each read it polls, and its `timeout_ms` bounds each of those reads.
+- Each request calls the application use case its method names, the same one
+  the CLI command calls, and prints the result in the JSON API's shape. A
+  reporter in the request's context captures its warnings, so driver
+  warnings reach the right response.
 - A reused driver process serves one request at a time; a concurrent request
   starts another, which stops when it is no longer needed.
 - Scans take a session-wide slot, held until the platform scan really
   finishes, since a Windows inquiry overruns its deadline.
 - Output goes through one writer with a mutex, so concurrent responses never
   interleave within a line.
-- `serve_test.go` drives sessions over pipes against the fake backend and BLE
-  client the app tests use.
+- `internal/presentation/cli/serve_test.go` drives sessions over pipes
+  against fakes of the application's ports.
 
 ## Decisions
 

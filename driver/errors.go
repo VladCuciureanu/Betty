@@ -33,6 +33,13 @@ func Wrap(err error, fallback ErrorCode) *Error {
 	return &Error{Code: code, Message: err.Error(), Details: details, cause: err}
 }
 
+// IsCode reports whether err carries code, from a driver error or from a
+// host call's reply.
+func IsCode(err error, code ErrorCode) bool {
+	got, _ := CodeOf(err, "")
+	return err != nil && got == code
+}
+
 // CodeOf reports the code and details carried by err, or fallback when err
 // carries none.
 func CodeOf(err error, fallback ErrorCode) (ErrorCode, any) {

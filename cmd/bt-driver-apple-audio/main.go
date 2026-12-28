@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"maps"
 	"os"
-	"runtime"
 	"slices"
 	"strings"
 
@@ -32,15 +31,25 @@ var manifest = protocol.Manifest{
 }
 
 func main() {
-	protocol.Serve(protocol.Driver{Manifest: manifest, Inspect: inspect, Get: get, Set: set})
+	protocol.Serve(appleAudio{systemKeys: systemAppleAudioKeys}.driver())
 }
 
-func get(host *protocol.Session, request protocol.PropertyRequest) (*protocol.Enrichment, error) {
+// appleAudio is the driver, with what it needs from the system.
+type appleAudio struct {
+	// systemKeys looks up a device's keys in the system's pairing records.
+	systemKeys func(protocol.Device) (appleAudioKeys, error)
+}
+
+func (a appleAudio) driver() protocol.Driver {
+	return protocol.Driver{Manifest: manifest, Inspect: inspect, Get: a.get, Set: set}
+}
+
+func (a appleAudio) get(host *protocol.Session, request protocol.PropertyRequest) (*protocol.Enrichment, error) {
 	switch request.Property {
 	case "battery":
-		return getBattery(host, request)
+		return getBattery(host, request, a.systemKeys)
 	case "noise_control":
-		if aapUnavailable == "" && appleAudioControlValidationEnabled() {
+		if aapUnavailable(host) == "" && validateControls {
 			return controlProperty(host, request, false)
 		}
 	}
@@ -48,21 +57,18 @@ func get(host *protocol.Session, request protocol.PropertyRequest) (*protocol.En
 }
 
 func set(host *protocol.Session, request protocol.PropertyRequest) (*protocol.Enrichment, error) {
-	if request.Property == "noise_control" && aapUnavailable == "" && appleAudioControlValidationEnabled() {
+	if request.Property == "noise_control" && aapUnavailable(host) == "" && validateControls {
 		return controlProperty(host, request, true)
 	}
 	return nil, nil
 }
 
-// aapUnavailable explains why this platform can't open the AAP channel, and is
-// empty where it can. Windows exposes Classic L2CAP only to kernel-mode profile
-// drivers, and no signed driver for this channel exists.
-var aapUnavailable = map[string]string{
-	"windows": "Windows exposes Apple's AAP control channel only to kernel-mode drivers, and no signed driver for it exists",
-}[runtime.GOOS]
-
-func appleAudioControlValidationEnabled() bool {
-	return os.Getenv("BETTY_VALIDATE_APPLE_AUDIO_CONTROLS") == "1"
+// aapUnavailable is why Betty's host cannot open the AAP channel on this
+// machine, or "" when it may: Betty says so with each request. An older
+// Betty that says nothing gets the channel tried.
+func aapUnavailable(host *protocol.Session) string {
+	reason, _ := host.Unavailable(protocol.PermissionL2CAP, airPodsPSM)
+	return reason
 }
 
 func controlProperty(host *protocol.Session, request protocol.PropertyRequest, write bool) (*protocol.Enrichment, error) {
@@ -80,7 +86,7 @@ func controlProperty(host *protocol.Session, request protocol.PropertyRequest, w
 	var requested *string
 	if write {
 		var mode string
-		if err := json.Unmarshal(request.Value, &mode); err != nil || !slices.Contains(appleAudioCapabilities(profile)["noise_control"].Values, mode) {
+		if err := request.DecodeValue(&mode); err != nil || !slices.Contains(appleAudioCapabilities(profile, "")["noise_control"].Values, mode) {
 			return nil, protocol.Errorf(protocol.CodeUsage, "noise_control value is unsupported by this Apple audio model")
 		}
 		requested = &mode
@@ -92,7 +98,7 @@ func controlProperty(host *protocol.Session, request protocol.PropertyRequest, w
 	raw, _ := json.Marshal(mode)
 	return &protocol.Enrichment{
 		Identification: nameIdentification(profile),
-		Capabilities:   connectedAppleAudioCapabilities(device, nil),
+		Capabilities:   connectedAppleAudioCapabilities(device, nil, aapUnavailable(host)),
 		// A write returns only once the device reports the requested mode.
 		Properties: map[string]protocol.Property{"noise_control": {Value: raw, Display: mode, Verified: write}},
 	}, nil
@@ -103,7 +109,7 @@ func controlProperty(host *protocol.Session, request protocol.PropertyRequest, w
 // encrypted advertisements decrypt to exact levels, and it stores the keys the
 // device reports. When the AAP read fails, a battery level taken from a
 // correlated advertisement is returned instead of the error.
-func getBattery(host *protocol.Session, request protocol.PropertyRequest) (*protocol.Enrichment, error) {
+func getBattery(host *protocol.Session, request protocol.PropertyRequest, systemKeys func(protocol.Device) (appleAudioKeys, error)) (*protocol.Enrichment, error) {
 	found := classifyDevices(request.Devices)
 	keyring, loadErr := loadKeyring(host)
 	// A keyring that fails to load is never saved over: the save would erase
@@ -117,17 +123,24 @@ func getBattery(host *protocol.Session, request protocol.PropertyRequest) (*prot
 		fmt.Fprintf(os.Stderr, "bt-driver-apple-audio: not updating the unreadable keyring: %v\n", loadErr)
 	}
 	for _, device := range found.connected {
-		if keys, err := systemAppleAudioKeys(device); err == nil {
+		// Keys already known, from an earlier lookup or from the device
+		// itself over AAP, never send the driver back to the keychain.
+		if keyring.Has(device.ID) {
+			continue
+		}
+		if keys, err := systemKeys(device); err == nil {
 			keyring.Upsert(keys)
 			save()
 		}
 	}
 	device := request.Device
-	enrichment, ok := enrich(found, keyring)[device.ID]
+	unavailable := aapUnavailable(host)
+	enrichment, ok := enrich(found, keyring, unavailable)[device.ID]
 	if !ok {
 		return nil, nil
 	}
-	if !device.Connected || !isAppleAudioName(device.Name) || aapUnavailable != "" {
+	_, known := productProfile(device)
+	if !device.Connected || !(known || isAppleAudioName(device.Name)) || unavailable != "" {
 		return &enrichment, nil
 	}
 	battery, keys, err := readAAP(host, device.ID, true)
@@ -149,8 +162,7 @@ func getBattery(host *protocol.Session, request protocol.PropertyRequest) (*prot
 	if properties == nil {
 		properties = map[string]protocol.Property{}
 	}
-	raw, _ := json.Marshal(battery)
-	properties["battery"] = protocol.Property{Value: raw, Unit: "%", Display: battery.Display()}
+	properties["battery"] = battery.Property()
 	enrichment.Properties = properties
 	return &enrichment, nil
 }
@@ -182,7 +194,7 @@ func (d appleAudioDevices) correlated() bool {
 func classifyDevices(devices []protocol.Device) appleAudioDevices {
 	var found appleAudioDevices
 	for _, device := range devices {
-		if isAppleAudioName(device.Name) {
+		if _, byID := productProfile(device); byID || isAppleAudioName(device.Name) {
 			found.named = append(found.named, device)
 			if device.Connected {
 				found.connected = append(found.connected, device)
@@ -199,23 +211,24 @@ func classifyDevices(devices []protocol.Device) appleAudioDevices {
 // without opening a connection; exact battery is read on demand through get.
 func inspect(host *protocol.Session, request protocol.InspectRequest) (map[string]protocol.Enrichment, error) {
 	keyring, _ := loadKeyring(host)
-	return enrich(classifyDevices(request.Devices), keyring), nil
+	return enrich(classifyDevices(request.Devices), keyring, aapUnavailable(host)), nil
 }
 
-func enrich(found appleAudioDevices, keyring appleAudioKeyring) map[string]protocol.Enrichment {
+// enrich reports what the advertisements and names say about each device.
+// unavailable is why the AAP channel cannot open, or "".
+func enrich(found appleAudioDevices, keyring appleAudioKeyring, unavailable string) map[string]protocol.Enrichment {
 	enrichments := map[string]protocol.Enrichment{}
 	for _, ad := range found.ads {
 		if exact, ok := decryptAdvertisement(ad.device, ad.modelID, keyring); ok {
 			ad.exact = &exact
 		}
-		e := protocol.Enrichment{Identification: &ad.identification, Properties: map[string]protocol.Property{}, Capabilities: appleAudioCapabilities(ad.profile)}
+		e := protocol.Enrichment{Identification: &ad.identification, Properties: map[string]protocol.Property{}, Capabilities: appleAudioCapabilities(ad.profile, unavailable)}
 		if ad.exact != nil {
-			raw, _ := json.Marshal(ad.exact)
-			e.Properties["battery"] = protocol.Property{Value: raw, Unit: "%", Display: ad.exact.Display()}
+			e.Properties["battery"] = ad.exact.Property()
 		} else {
-			battery := passiveBattery(ad)
-			raw, _ := json.Marshal(battery)
-			e.Properties["battery"] = protocol.Property{Value: raw, Unit: "%", Display: batteryDisplay(ad), Estimated: true, Resolution: 10}
+			estimate := passiveBattery(ad).Estimate(10)
+			estimate.Display = batteryDisplay(ad)
+			e.Properties["battery"] = estimate
 		}
 		if found.correlated() {
 			e.PossibleMatches = []string{found.connected[0].ID}
@@ -235,12 +248,15 @@ func enrich(found appleAudioDevices, keyring appleAudioKeyring) map[string]proto
 	}
 	for _, device := range found.named {
 		enrichment := enrichments[device.ID]
-		// A saved endpoint name can provide a conservative semantic identity.
+		// The product ID the OS reports names the model; failing that, a
+		// saved endpoint name can provide a conservative semantic identity.
 		// Nearby advertisements remain possible matches, not identity proof.
-		if profile, ok := connectedAppleAudioProfile(device, nil); ok {
+		if profile, ok := productProfile(device); ok {
+			enrichment.Identification = &protocol.Identification{Vendor: profile.Vendor, Family: profile.Family, Model: profile.Name, Confidence: protocol.ConfidenceModel}
+		} else if profile, ok := connectedAppleAudioProfile(device, nil); ok {
 			enrichment.Identification = nameIdentification(profile)
 		}
-		enrichment.Capabilities = connectedAppleAudioCapabilities(device, found.ads)
+		enrichment.Capabilities = connectedAppleAudioCapabilities(device, found.ads, unavailable)
 		enrichments[device.ID] = enrichment
 	}
 	return enrichments
@@ -250,7 +266,9 @@ func nameIdentification(profile appleAudioProfile) *protocol.Identification {
 	return &protocol.Identification{Vendor: profile.Vendor, Family: profile.Family, Model: profile.Name, Confidence: protocol.ConfidenceName}
 }
 
-func appleAudioCapabilities(profile appleAudioProfile) map[string]protocol.Capability {
+// appleAudioCapabilities lists what profile supports. unavailable is why the
+// AAP channel cannot open, or "": noise control needs it.
+func appleAudioCapabilities(profile appleAudioProfile, unavailable string) map[string]protocol.Capability {
 	capabilities := map[string]protocol.Capability{
 		"battery": {Status: protocol.StatusAvailable, Kind: protocol.KindBattery, Readable: true},
 	}
@@ -260,13 +278,10 @@ func appleAudioCapabilities(profile appleAudioProfile) map[string]protocol.Capab
 			values = append(values, "adaptive")
 		}
 		capability := protocol.Capability{Status: protocol.StatusPlanned, Kind: protocol.KindEnum, Readable: true, Writable: true, Values: values, Reason: "Apple AAP noise control awaits model-specific hardware validation", RequiresConnection: true}
-		if aapUnavailable != "" {
-			capability.Status, capability.Reason = protocol.StatusUnsupported, aapUnavailable
+		if unavailable != "" {
+			capability.Status, capability.Reason = protocol.StatusUnsupported, unavailable
 		}
 		capabilities["noise_control"] = capability
-	}
-	if profile.HeartRate {
-		capabilities["heart_rate"] = protocol.Capability{Status: protocol.StatusPlanned, Kind: protocol.KindNumber, Readable: true, Reason: "Powerbeats Pro 2 exposes the standard BLE Heart Rate Service only while fitness-equipment pairing mode is active"}
 	}
 	return capabilities
 }
@@ -331,14 +346,13 @@ func batteryDisplay(ad appleAudioAdvertisement) string {
 }
 
 type appleAudioProfile struct {
-	Name      string
-	Vendor    string
-	Family    string
-	Dual      bool
-	Case      bool
-	ANC       bool
-	Adaptive  bool
-	HeartRate bool
+	Name     string
+	Vendor   string
+	Family   string
+	Dual     bool
+	Case     bool
+	ANC      bool
+	Adaptive bool
 }
 
 func airPods(name string, dual, caseBattery, anc, adaptive bool) appleAudioProfile {
@@ -363,11 +377,7 @@ var appleAudioModels = map[uint16]appleAudioProfile{
 	0x2420: airPods("AirPods Pro (2nd generation, USB-C)", true, true, true, true),
 	0x2720: airPods("AirPods Pro (3rd generation)", true, true, true, true),
 	0x0b20: beats("Powerbeats Pro", true, true, false),
-	0x1d20: func() appleAudioProfile {
-		p := beats("Powerbeats Pro 2", true, true, true)
-		p.HeartRate = true
-		return p
-	}(),
+	0x1d20: beats("Powerbeats Pro 2", true, true, true),
 	0x0320: beats("Powerbeats 3", false, false, false),
 	0x0d20: beats("Powerbeats 4", false, false, false),
 	0x1220: beats("Beats Fit Pro", true, true, true),
@@ -382,6 +392,18 @@ var appleAudioModels = map[uint16]appleAudioProfile{
 	0x0520: beats("BeatsX", false, false, false),
 	0x1020: beats("Beats Flex", false, false, false),
 	0x2f20: beats("Powerbeats Fit", true, true, true),
+}
+
+// productProfile finds the model from the vendor and product ID the OS
+// reports. Apple's product ID is the model ID of its advertisements with the
+// bytes swapped: 0x2024 is advertised as 0x2420.
+func productProfile(device protocol.Device) (appleAudioProfile, bool) {
+	if device.VendorID == nil || device.ProductID == nil || *device.VendorID != 0x004c {
+		return appleAudioProfile{}, false
+	}
+	product := *device.ProductID
+	profile, ok := appleAudioModels[product<<8|product>>8]
+	return profile, ok
 }
 
 func isAppleAudioName(name string) bool {
@@ -413,10 +435,10 @@ func passiveBattery(ad appleAudioAdvertisement) protocol.BatteryValue {
 	return protocol.SingleBattery(protocol.BatteryComponent{Level: *battery})
 }
 
-func connectedAppleAudioCapabilities(device protocol.Device, ads []appleAudioAdvertisement) map[string]protocol.Capability {
+func connectedAppleAudioCapabilities(device protocol.Device, ads []appleAudioAdvertisement, unavailable string) map[string]protocol.Capability {
 	profile, _ := connectedAppleAudioProfile(device, ads)
-	capabilities := appleAudioCapabilities(profile)
-	if capability, ok := capabilities["noise_control"]; ok && aapUnavailable == "" && appleAudioControlValidationEnabled() && device.Connected {
+	capabilities := appleAudioCapabilities(profile, unavailable)
+	if capability, ok := capabilities["noise_control"]; ok && unavailable == "" && validateControls && device.Connected {
 		capability.Status = protocol.StatusAvailable
 		capability.Reason = ""
 		capabilities["noise_control"] = capability
@@ -425,6 +447,9 @@ func connectedAppleAudioCapabilities(device protocol.Device, ads []appleAudioAdv
 }
 
 func connectedAppleAudioProfile(device protocol.Device, ads []appleAudioAdvertisement) (appleAudioProfile, bool) {
+	if profile, ok := productProfile(device); ok {
+		return profile, true
+	}
 	if len(ads) == 1 {
 		return ads[0].profile, true
 	}
