@@ -40,6 +40,10 @@ func (*darwinBackend) Capabilities() domain.Capabilities {
 	return domain.Capabilities{Scan: domain.Supported, Pair: domain.Supported, Unpair: domain.Supported, Connect: domain.Supported, Disconnect: domain.Supported, GATT: domain.Supported}
 }
 
+// scanDetails bounds reading the paired devices and their IDs after an
+// inquiry. A scan ends a second before its command does.
+const scanDetails = 800 * time.Millisecond
+
 // Scan runs a Classic device inquiry until ctx ends and adds the paired
 // devices. Nearby BLE devices come from the BLE client.
 func (b *darwinBackend) Scan(ctx context.Context) ([]domain.Device, error) {
@@ -70,7 +74,11 @@ func (b *darwinBackend) Scan(ctx context.Context) ([]domain.Device, error) {
 	if found.status != 0 && len(found.devices) == 0 {
 		return nil, darwinError("scan", uint32(found.status))
 	}
-	paired, err := b.List(ctx)
+	// The inquiry usually lasts until ctx ends, so what follows gets a little
+	// time of its own.
+	after, stop := context.WithTimeout(context.WithoutCancel(ctx), scanDetails)
+	defer stop()
+	paired, err := b.List(after)
 	if err != nil {
 		return found.devices, nil
 	}
@@ -82,6 +90,11 @@ func (b *darwinBackend) Scan(ctx context.Context) ([]domain.Device, error) {
 		if !seen[d.ID] {
 			found.devices = append(found.devices, d)
 		}
+	}
+	// Paired devices the inquiry found itself need their IDs too; List has
+	// just read the report, so this reuses it.
+	if report, err := sysprofiler.Read(after); err == nil {
+		addProfilerIDs(found.devices, report)
 	}
 	return found.devices, nil
 }

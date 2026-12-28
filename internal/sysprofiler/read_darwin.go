@@ -3,10 +3,8 @@
 package sysprofiler
 
 import (
-	"bytes"
 	"context"
 	"fmt"
-	"io"
 	"os/exec"
 	"sync"
 	"time"
@@ -28,23 +26,26 @@ const (
 var cache struct {
 	sync.Mutex
 	report Report
+	err    error
 	at     time.Time
 }
 
 // Read runs system_profiler, or returns a report it made in the last
-// maxAge. Concurrent callers wait for one run.
+// maxAge. Concurrent callers wait for one run. A failure is kept as long, so
+// a tool that hangs or is missing doesn't slow every caller down.
 func Read(ctx context.Context) (Report, error) {
 	cache.Lock()
 	defer cache.Unlock()
 	if !cache.at.IsZero() && time.Since(cache.at) < maxAge {
-		return cache.report, nil
+		return cache.report, cache.err
 	}
 	report, err := run(ctx)
-	if err != nil {
+	if err != nil && ctx.Err() != nil {
+		// The caller ran out of time, which says nothing about the tool.
 		return Report{}, err
 	}
-	cache.report, cache.at = report, time.Now()
-	return report, nil
+	cache.report, cache.err, cache.at = report, err, time.Now()
+	return report, err
 }
 
 func run(ctx context.Context) (Report, error) {
@@ -54,25 +55,27 @@ func run(ctx context.Context) (Report, error) {
 	// command line.
 	cmd := exec.CommandContext(ctx, toolPath, "SPBluetoothDataType", "-json")
 	cmd.Env = []string{} // no inherited environment, such as a changed locale
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return Report{}, err
-	}
-	if err := cmd.Start(); err != nil {
-		return Report{}, err
-	}
-	var out bytes.Buffer
-	_, copyErr := io.Copy(&out, io.LimitReader(stdout, maxOutput+1))
-	// Drain anything past the cap so the tool isn't blocked writing.
-	_, _ = io.Copy(io.Discard, stdout)
-	if err := cmd.Wait(); err != nil {
+	// A child of the tool could hold its output open after the timeout killed
+	// it, so stop waiting for the output soon after.
+	cmd.WaitDelay = 200 * time.Millisecond
+	var out cappedBuffer
+	cmd.Stdout = &out
+	if err := cmd.Run(); err != nil {
 		return Report{}, fmt.Errorf("system_profiler: %w", err)
 	}
-	if copyErr != nil {
-		return Report{}, copyErr
-	}
-	if out.Len() > maxOutput {
+	if len(out.data) > maxOutput {
 		return Report{}, fmt.Errorf("system_profiler wrote more than %d bytes", maxOutput)
 	}
-	return Parse(out.Bytes())
+	return Parse(out.data)
+}
+
+// cappedBuffer keeps just over maxOutput bytes and drops the rest, so the
+// tool is never blocked writing.
+type cappedBuffer struct{ data []byte }
+
+func (b *cappedBuffer) Write(p []byte) (int, error) {
+	if room := maxOutput + 1 - len(b.data); room > 0 {
+		b.data = append(b.data, p[:min(room, len(p))]...)
+	}
+	return len(p), nil
 }

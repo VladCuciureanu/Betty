@@ -18,7 +18,8 @@ var errReverted = errors.New("state reverted")
 // waitForState polls state every interval until it equals desired, and then,
 // for settle more, until it is still desired at the end. It returns
 // errReverted if the state changes back within settle, and ctx's error if
-// ctx ends first.
+// ctx ends first. A deadline that passes while the state still holds is a
+// success: the operation worked, there was only no time left to watch it.
 func waitForState(ctx context.Context, state func() bool, desired bool, settle, interval time.Duration) error {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -36,6 +37,9 @@ func waitForState(ctx context.Context, state func() bool, desired bool, settle, 
 		}
 		select {
 		case <-ctx.Done():
+			if !reached.IsZero() && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return nil
+			}
 			return ctx.Err()
 		case <-ticker.C:
 		}
