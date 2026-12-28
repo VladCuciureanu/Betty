@@ -1,12 +1,7 @@
 name: Linux packages
 
 on:
-  push:
-    branches: ['main']
-    paths:
-      - 'packaging/linux/**'
-      - 'cmd/**'
-      - '.github/workflows/packages-linux.yml'
+  # Not again on main: a pull request already runs this on the merged code.
   pull_request:
     paths:
       - 'packaging/linux/**'
