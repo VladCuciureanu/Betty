@@ -37,7 +37,12 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq linux-image-generic virtme-ng qemu-system-x86 bluez dbus strace
           release="$(ls /lib/modules | grep -- -generic | sort -V | tail -n 1)"
-          sudo apt-get install -y -qq "linux-modules-extra-$release"
+          # Newer Ubuntu releases ship every module with the kernel and have no
+          # linux-modules-extra package.
+          if apt-cache show "linux-modules-extra-$release" >/dev/null 2>&1; then
+            sudo apt-get install -y -qq "linux-modules-extra-$release"
+          fi
+          modinfo -k "$release" hci_vhci >/dev/null
           # virtme-ng runs as this user: let it use KVM and read the kernel.
           sudo chmod 666 /dev/kvm
           sudo chmod a+r /boot/vmlinuz-*
