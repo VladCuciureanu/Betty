@@ -39,6 +39,13 @@ func runTestDriver(modes string) {
 	var manifest protocol.Manifest
 	_ = json.Unmarshal(raw, &manifest)
 	if len(os.Args) == 2 && os.Args[1] == "--manifest" {
+		if marker := os.Getenv(slowManifestEnv); marker != "" {
+			// Slow until the marker exists, so only the first time.
+			if _, err := os.Stat(marker); err != nil {
+				_ = os.WriteFile(marker, nil, 0o600)
+				time.Sleep(time.Hour)
+			}
+		}
 		os.Stdout.Write(raw)
 		return
 	}
@@ -116,9 +123,52 @@ func runTestDriver(modes string) {
 		_ = out.Encode(protocol.Response{Protocol: protocol.Version, Type: protocol.TypeResponse, ID: request.ID, Error: fmt.Sprintf("unsupported method %q", request.Method), ErrorCode: string(protocol.CodeUnsupported)})
 	case "fails":
 		_ = out.Encode(protocol.Response{Protocol: protocol.Version, Type: protocol.TypeResponse, ID: request.ID, Error: "link lost", ErrorCode: string(domain.CodeDisconnected)})
+	case "bulky":
+		// Nearly fills the pipe and exits.
+		_ = out.Encode(protocol.Response{Protocol: protocol.Version, Type: protocol.TypeResponse, ID: request.ID, Enrichments: map[string]protocol.Enrichment{"device": {Warnings: []string{strings.Repeat("a", 60<<10)}}}})
 	case "once":
 		respond(request.ID) // and exit, ignoring further requests
 	case "silent-exit":
+	}
+}
+
+// slowManifestEnv names a file; until it exists, "--manifest" creates it and
+// hangs.
+const slowManifestEnv = "BETTY_TEST_SLOW_MANIFEST"
+
+func TestAnInterruptedManifestIsNotAUsageError(t *testing.T) {
+	path := writeTestDriver(t, t.TempDir(), protocol.Manifest{ID: "example/slow", Name: "Slow", Version: "1"})
+	t.Setenv(testDriverEnv, "example/slow=sdk")
+	t.Setenv(slowManifestEnv, filepath.Join(t.TempDir(), "asked"))
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	if _, err := readManifest(ctx, path); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err=%v, want the deadline", err)
+	}
+}
+
+func TestASlowStartDoesNotHideAPathDriver(t *testing.T) {
+	path := writeTestDriver(t, t.TempDir(), protocol.Manifest{ID: "example/slow", Name: "Slow", Version: "1"})
+	t.Setenv(testDriverEnv, "example/slow=sdk")
+	t.Setenv(slowManifestEnv, filepath.Join(t.TempDir(), "asked"))
+	m := newTestManager(t)
+	if _, ok := m.pathManifest(path); ok {
+		t.Fatal("the first start was not slow")
+	}
+	if _, ok := m.pathManifest(path); !ok {
+		t.Fatal("the driver stayed hidden after one slow start")
+	}
+}
+
+func TestADriverThatExitsAtOnceKeepsItsWholeAnswer(t *testing.T) {
+	m := newTestManager(t)
+	manifest := protocol.Manifest{ID: "example/bulky", Name: "Bulky", Version: "1"}
+	installTestDriver(t, m.root, manifest)
+	t.Setenv(testDriverEnv, manifest.ID+"=bulky")
+	for i := range 20 {
+		if response, err := m.call(context.Background(), manifest, inspectRequest(), 0); err != nil || len(response.Enrichments) == 0 {
+			t.Fatalf("call %d: enrichments=%d err=%v", i, len(response.Enrichments), err)
+		}
 	}
 }
 

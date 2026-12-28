@@ -236,9 +236,10 @@ change device state: it runs for every `bt scan`, `bt list`, and device lookup.
 ### `get`
 
 Read `property` from `device_id`. If you don't handle this device or property,
-respond with no enrichments, not an error, so another driver can try. If no
-driver provides it, Betty reports that it is unsupported at once rather than
-scanning for the device again. Otherwise respond with an enrichment for
+respond with no enrichments, not an error, so another driver can try. If a
+driver whose `match` hints accept the device answers this way and no other
+driver provides the property, Betty reports it as unsupported at once rather
+than scanning for the device again. Otherwise respond with an enrichment for
 `device_id` whose `properties` contains `property`.
 
 ### `set`
@@ -538,7 +539,8 @@ HID calls:
   `inspect` of purpose `list`. Only when that is not enough does it scan and
   repeat the `inspect`, now with purpose `scan`, and then the `get` or `set`.
   It scans when the device is not among the known devices, when no driver
-  supplies the property, or when a `get` fails, so a driver that needs
+  supplies the property and none whose hints match declined it, or when a
+  `get` fails, so a driver that needs
   advertisement data, which only a scan provides, receives it on the second
   attempt. A failed `set` is never repeated.
 - `bt watch` resolves the device once, then repeats the `get` every 2 seconds

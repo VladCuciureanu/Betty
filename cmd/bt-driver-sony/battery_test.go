@@ -59,6 +59,23 @@ func (h *sonyHost) serve(conn net.Conn) {
 	}
 }
 
+// Earbuds may acknowledge the single battery query and then say nothing.
+func TestSilenceMovesOnToTheEarbudBatteries(t *testing.T) {
+	read := func(reads ...any) (sonyBattery, error) {
+		driverSide, hostSide := net.Pipe()
+		defer driverSide.Close()
+		go (&sonyHost{reads: append([]any{encodeSonyFrame(sonyDataMDR, 0, []byte{0x01, 0x00, 0x00})}, reads...)}).serve(hostSide)
+		return readSonyBattery(protocol.NewSession(driverSide, driverSide), "sony", protocolV2)
+	}
+	battery, err := read(protocol.CodeTimeout, encodeSonyFrame(sonyDataMDR, 1, []byte{0x23, 0x09, 80, 0, 70, 0}), encodeSonyFrame(sonyDataMDR, 0, []byte{0x23, 0x0a, 60, 0}))
+	if err != nil || battery.Left == nil || battery.Right == nil || battery.Case == nil {
+		t.Fatalf("battery=%+v err=%v", battery, err)
+	}
+	if _, err := read(); !protocol.IsCode(err, protocol.CodeTimeout) {
+		t.Fatalf("a silent device: err=%v, want a timeout", err)
+	}
+}
+
 func TestADroppedLinkEndsTheSonyBatteryReadWithItsCode(t *testing.T) {
 	driverSide, hostSide := net.Pipe()
 	defer driverSide.Close()

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"time"
 
@@ -125,7 +126,7 @@ func (m *Manager) serve(ctx context.Context, p *driverProcess, item protocol.Man
 		return protocol.Response{}, gone(item, "write request: %v", err)
 	}
 	response, err := m.messages(ctx, p, item, session, nil).await(request.ID)
-	if errors.Is(err, io.EOF) {
+	if errors.Is(err, io.EOF) || errors.Is(err, os.ErrClosed) {
 		return response, gone(item, "exited without responding")
 	}
 	if err != nil {
@@ -227,9 +228,18 @@ func readMessage(r *bufio.Reader, limit int) ([]byte, error) {
 }
 
 // readManifest runs "driver --manifest" with a deadline and an output limit.
-// A failure means path is not a working driver, which is a usage error.
+// A failure means path is not a working driver, which is a usage error,
+// unless the driver ran out of time or the caller gave up on it.
 func readManifest(ctx context.Context, path string) (protocol.Manifest, error) {
-	manifest, err := runManifest(ctx, path)
+	runCtx, cancel := context.WithTimeout(ctx, defaultManifestTimeout)
+	defer cancel()
+	manifest, err := runManifest(runCtx, path)
+	if err != nil && ctx.Err() != nil {
+		return manifest, ctx.Err()
+	}
+	if err != nil && runCtx.Err() != nil {
+		return manifest, domain.NewError(domain.CodeTimeout, "%s did not print its manifest within %s", path, defaultManifestTimeout)
+	}
 	var typed *domain.Error
 	if err != nil && !errors.As(err, &typed) {
 		e := domain.NewError(domain.CodeUsage, "%s is not a Betty driver: %v", path, err)
@@ -241,8 +251,6 @@ func readManifest(ctx context.Context, path string) (protocol.Manifest, error) {
 
 func runManifest(ctx context.Context, path string) (protocol.Manifest, error) {
 	var manifest protocol.Manifest
-	ctx, cancel := context.WithTimeout(ctx, defaultManifestTimeout)
-	defer cancel()
 	cmd := exec.CommandContext(ctx, path, "--manifest")
 	cmd.WaitDelay = time.Second
 	stdout, err := cmd.StdoutPipe()

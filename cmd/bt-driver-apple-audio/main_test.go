@@ -554,6 +554,12 @@ func TestWithoutAAPNoiseControlIsUnsupportedAndBatteryComesFromAdvertisements(t 
 // given stored keyring and returns how often the system keychain was asked.
 func batteryReadLookups(t *testing.T, storage map[string]string) int {
 	t.Helper()
+	lookups, _ := readBattery(t, storage, protocol.Device{ID: "classic", Name: "AirPods Pro", Connected: true})
+	return lookups
+}
+
+func readBattery(t *testing.T, storage map[string]string, device protocol.Device) (int, protocol.Property) {
+	t.Helper()
 	lookups := 0
 	driver := appleAudio{systemKeys: func(protocol.Device) (appleAudioKeys, error) {
 		lookups++
@@ -572,15 +578,23 @@ func batteryReadLookups(t *testing.T, storage map[string]string) int {
 		storage: storage,
 		packets: []string{"040004000400030401590201020158020108012a0101"},
 	}
-	devices := []protocol.Device{{ID: "classic", Name: "AirPods Pro", Connected: true}}
-	if got := betty.request(protocol.Request{ID: "1", Method: protocol.MethodGet, DeviceID: "classic", Property: "battery", Devices: devices}); got.Error != "" {
+	got := betty.request(protocol.Request{ID: "1", Method: protocol.MethodGet, DeviceID: device.ID, Property: "battery", Devices: []protocol.Device{device}})
+	if got.Error != "" {
 		t.Fatalf("battery read failed: %+v", got)
 	}
 	host.Close()
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	return lookups
+	return lookups, got.Enrichments[device.ID].Properties["battery"]
+}
+
+func TestRenamedAirPodsReportTheirExactBattery(t *testing.T) {
+	apple, product := uint16(0x004c), uint16(0x2024)
+	_, battery := readBattery(t, map[string]string{}, protocol.Device{ID: "renamed", Name: "Living Room", Connected: true, VendorID: &apple, ProductID: &product})
+	if len(battery.Value) == 0 || battery.Estimated {
+		t.Fatalf("battery=%+v, want an exact one", battery)
+	}
 }
 
 // Each System keychain lookup may ask for an administrator's password, so a

@@ -75,6 +75,9 @@ func (c *catalog) ImportState(id, source string) (err error) {
 	if err := json.Unmarshal(bytes, &values); err != nil {
 		return domain.NewError(domain.CodeUsage, "invalid driver state: %v", err)
 	}
+	if values == nil {
+		return domain.NewError(domain.CodeUsage, "invalid driver state: null")
+	}
 	if len(values) > maxStorageKeys {
 		return domain.NewError(domain.CodeUsage, "driver state has more than %d keys", maxStorageKeys)
 	}
@@ -176,6 +179,10 @@ func (c *catalog) readStorage(driverID string) (map[string]string, error) {
 	}
 	if err := json.Unmarshal(bytes, &values); err != nil {
 		return nil, domain.NewError(domain.CodeInternal, "driver %s's storage is corrupt; reset it with bt driver import-state: %v", driverID, err)
+	}
+	if values == nil {
+		// The file holds null, which earlier versions could import.
+		values = map[string]string{}
 	}
 	return values, nil
 }
