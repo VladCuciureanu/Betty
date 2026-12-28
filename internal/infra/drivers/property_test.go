@@ -50,8 +50,8 @@ func TestADriverThatAnswersNothingDeclines(t *testing.T) {
 	devices := []domain.Device{{ID: "buds", Name: "Buds"}}
 	_, handled, err := m.Property(context.Background(), devices, protocol.MethodGet, "buds", "typo", nil)
 	var declined Declined
-	if handled || !errors.As(err, &declined) || domain.AsError(err).Code != domain.CodeUnsupported {
-		t.Fatalf("handled=%v err=%#v, want Declined", handled, err)
+	if handled || !errors.As(err, &declined) || declined.Refused || domain.AsError(err).Code != domain.CodeUnsupported {
+		t.Fatalf("handled=%v err=%#v, want Declined by silence", handled, err)
 	}
 }
 
