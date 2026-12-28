@@ -111,7 +111,12 @@ type DriverRegistry interface {
 // DriversDeclined is the Drivers property calls' error when every driver asked
 // answered that it doesn't handle the property and none failed. Err keeps
 // the first driver's reason.
-type DriversDeclined struct{ Err error }
+type DriversDeclined struct {
+	Err error
+	// Refused says that a driver answered with an error rather than with
+	// nothing: it may handle the property, but not on the device as known.
+	Refused bool
+}
 
 func (d DriversDeclined) Error() string { return d.Err.Error() }
 func (d DriversDeclined) Unwrap() error { return d.Err }
