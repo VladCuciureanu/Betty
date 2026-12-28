@@ -1,6 +1,6 @@
 # Betty code and documentation review
 
-Review of `feat/driver-sdk` at `ebfb94c`, October 2026. The uncommitted Apple
+Review of `feat/driver-sdk` at `efc6866`, October 2026. The uncommitted Apple
 Audio SDK port is not included.
 
 Five reviewers each read one area in full: CLI core, OS backends, transports
