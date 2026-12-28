@@ -51,24 +51,14 @@ func Resolve(devices []Device, query string) (Device, error) {
 }
 
 // NormalizeAddress returns a 48-bit Bluetooth address in upper-case,
-// colon-separated form, or "" when value is not one. It accepts colons,
-// hyphens, or no separators.
+// colon-separated form, or "" when value is not one. ParseAddress decides
+// which spellings are addresses.
 func NormalizeAddress(value string) string {
-	hexDigits := strings.NewReplacer(":", "", "-", "").Replace(strings.TrimSpace(value))
-	if len(hexDigits) != 12 {
+	address, ok := ParseAddress(value)
+	if !ok {
 		return ""
 	}
-	var b strings.Builder
-	for i, r := range strings.ToUpper(hexDigits) {
-		if !strings.ContainsRune("0123456789ABCDEF", r) {
-			return ""
-		}
-		if i > 0 && i%2 == 0 {
-			b.WriteByte(':')
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
+	return address.String()
 }
 
 func hasAddress(d Device, address string) bool {
