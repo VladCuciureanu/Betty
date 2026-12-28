@@ -22,23 +22,27 @@ func (knownDevices) List(context.Context) ([]domain.Device, error) {
 }
 
 func TestQueriesForOneDeviceShareItsQueue(t *testing.T) {
-	s := &session{service: app.New(app.Ports{Radio: knownDevices{}}), queues: map[string]*deviceQueue{}}
-	release, err := s.queue(context.Background(), "Buds")
+	s := &session{service: app.New(app.Ports{Radio: knownDevices{}}), queues: map[string]*turn{}}
+	release, err := s.queue(context.Background(), "Buds", s.lineUp(queryQueue("Buds")))
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	if _, err := s.queue(ctx, "aa:bb:cc:dd:ee:01"); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := s.queue(ctx, "aa:bb:cc:dd:ee:01", s.lineUp(queryQueue("aa:bb:cc:dd:ee:01"))); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("the address ran beside the name: err=%v", err)
 	}
-	other, err := s.queue(context.Background(), "Speaker")
+	other, err := s.queue(context.Background(), "Speaker", s.lineUp(queryQueue("Speaker")))
 	if err != nil {
 		t.Fatalf("another device waited: %v", err)
 	}
 	other()
 	release()
-	if len(s.queues) != 0 {
+	// The place given up while waiting leaves in the background.
+	for deadline := time.Now().Add(5 * time.Second); s.waiting() > 0 && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
+	if s.waiting() != 0 {
 		t.Fatalf("idle queues were kept: %v", s.queues)
 	}
 }
@@ -60,11 +64,11 @@ func (silentGATT) Read(ctx context.Context, _, _ string) ([]byte, error) {
 
 func TestASubscriptionsReadsUseItsTimeout(t *testing.T) {
 	var out syncBuffer
-	s := &session{service: app.New(app.Ports{Radio: bleSensor{}, GATT: silentGATT{}}), options: Options{Timeout: time.Hour, Debugf: func(string, ...any) {}}, encoder: json.NewEncoder(&out), queues: map[string]*deviceQueue{}}
+	s := &session{service: app.New(app.Ports{Radio: bleSensor{}, GATT: silentGATT{}}), options: Options{Timeout: time.Hour, Debugf: func(string, ...any) {}}, encoder: json.NewEncoder(&out), queues: map[string]*turn{}}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		_, _, err := s.run(ctx, request{ID: "w", Method: "subscribe"}, params{Device: "Sensor", Property: "battery", TimeoutMS: 30, IntervalMS: 5})
+		_, _, err := s.run(ctx, request{ID: "w", Method: "subscribe"}, params{Device: "Sensor", Property: "battery", TimeoutMS: 30, IntervalMS: 5}, nil)
 		done <- err
 	}()
 	deadline := time.Now().Add(5 * time.Second)
@@ -95,4 +99,10 @@ func (b *syncBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
+}
+
+func (s *session) waiting() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.queues)
 }

@@ -209,7 +209,9 @@ var Table = []Op{
 		})
 	}},
 	{Name: "watch", Params: []Param{device, property}, Summary: "print a property whenever it changes, until interrupted", Stream: true, Run: func(ctx context.Context, svc *app.Service, a Args, env Env) (Result, error) {
-		options := app.WatchOptions{Interval: env.Interval, ReadTimeout: env.ReadTimeout, Exclusive: env.Exclusive}
+		options := app.WatchOptions{Interval: env.Interval, ReadTimeout: env.ReadTimeout, Exclusive: env.Exclusive, Describe: func(err error) error {
+			return input.WithDeadlineHint(err, env.DeadlineHint)
+		}}
 		return nil, svc.WatchProperty(ctx, a.Device, a.Property, options, func(e app.PropertyEvent) error {
 			return env.Emit(propertyView(jsonapi.FromPropertyEvent(e), e.Property))
 		})

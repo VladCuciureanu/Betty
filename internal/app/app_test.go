@@ -491,3 +491,34 @@ func TestWatchingDevicesReportsThemAsListDoes(t *testing.T) {
 		t.Fatalf("snapshot=%+v\nlisted=%+v", snapshot, listed)
 	}
 }
+
+// interruptedDrivers names the device until a cancel cuts them short.
+type interruptedDrivers struct {
+	*drivers
+	cancel   func()
+	inspects int
+}
+
+func (d *interruptedDrivers) Inspect(_ context.Context, devices []domain.Device, _ app.InspectPurpose) []domain.Device {
+	if d.inspects++; d.inspects > 1 {
+		d.cancel()
+		return devices
+	}
+	return d.enrich(devices)
+}
+
+func TestCancellingADeviceWatchReportsNoChange(t *testing.T) {
+	const address = "AA:BB:CC:DD:EE:01"
+	r := &radio{devices: []domain.Device{{ID: "device", Name: address, Endpoints: []domain.Endpoint{{Address: address}}}}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	service := app.New(app.Ports{Radio: r, Drivers: &interruptedDrivers{drivers: &drivers{owned: "device"}, cancel: cancel}})
+	var events []string
+	err := service.WatchDevices(ctx, time.Millisecond, func(e app.DeviceEvent) error {
+		events = append(events, e.Event)
+		return nil
+	})
+	if err != nil || !reflect.DeepEqual(events, []string{"snapshot"}) {
+		t.Fatalf("events=%v err=%v", events, err)
+	}
+}

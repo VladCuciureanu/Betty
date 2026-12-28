@@ -71,7 +71,7 @@ It reaches the outside world only through ports (`app.Ports`):
 | Port | Purpose | Implemented by |
 | --- | --- | --- |
 | `Radio` | The platform's own Bluetooth stack: list, scan, pair, connect. Its documentation states what the use cases rely on, such as a device vanishing from `List` | `infra/platform` (IOBluetooth, BlueZ, WinRT) |
-| `AdapterControl` | Report and change the local adapter; optional | `infra/platform` (changes are unsupported on macOS) |
+| `AdapterControl` | Report and change the local adapter; optional | `infra/platform` (macOS can only change power) |
 | `GATT` | BLE scanning and raw GATT: services, characteristics, descriptors, and reading a whole service at once. It knows no profiles; the domain decodes them | `infra/ble` (tinygo.org/x/bluetooth) |
 | `BatterySource` | Batteries the OS reports by address; optional | `infra/battery` (HID, IOBluetooth, `system_profiler`) |
 | `Drivers` | Ask drivers to inspect devices, and get, set or watch properties; optional | `infra/drivers` |

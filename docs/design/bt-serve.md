@@ -38,7 +38,8 @@ answered, and responses arrive in completion order, so one slow scan or
 pairing never stalls the rest. Bluetooth stacks handle parallel operations on
 one device badly, so Betty queues work per device: operations on one device
 run one at a time, in arrival order, while different devices proceed in
-parallel. Scans run one at a time across the session. An app that prefers
+parallel. Arrival order holds for requests that name the device the same way;
+an app that names one device in several ways should pick one, or wait. Scans run one at a time across the session. An app that prefers
 sequential behavior simply waits for each response.
 
 ### Requests
