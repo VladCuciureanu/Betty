@@ -128,6 +128,11 @@ func (s *Service) readProperty(ctx context.Context, devices []domain.Device, d d
 		return s.readDeviceInformation(ctx, d, name)
 	case !s.hasDrivers():
 		return PropertyValue{}, domain.NewError(domain.CodeDriverRequired, "no installed driver provides %q; Betty itself reads only battery and Device Information properties", name)
+	case declined.Refused && !hasBLE(d):
+		// The driver may have needed GATT, and an OS that remembers a BLE
+		// device, as BlueZ does, lists it without its BLE endpoint until a
+		// scan finds it again.
+		return PropertyValue{}, needsDiscovery(declined.Err)
 	case declined.Err != nil:
 		// The drivers' own reason, without a scan: they answered.
 		return PropertyValue{}, declined.Err
@@ -186,6 +191,11 @@ func (s *Service) hasDrivers() bool {
 	}
 	items, err := s.ports.Registry.List()
 	return err == nil && len(items) > 0
+}
+
+func hasBLE(d domain.Device) bool {
+	_, ok := d.BLEAddress()
+	return ok
 }
 
 // scanMightHelp asks for a scan only when one could change the answer for

@@ -443,6 +443,37 @@ func TestAPropertyNothingProvidesFailsWithoutAScan(t *testing.T) {
 	}
 }
 
+// osOnlyRadio knows the device without its BLE endpoint until a scan, as
+// BlueZ does for a device it remembers.
+type osOnlyRadio struct{ radio }
+
+func (r *osOnlyRadio) List(context.Context) ([]domain.Device, error) {
+	d := buds()
+	d.Endpoints = d.Endpoints[:1]
+	return []domain.Device{d}, nil
+}
+
+// gattDrivers refuses a device without a BLE endpoint, as Betty's GATT host
+// calls make a driver do.
+type gattDrivers struct{ *drivers }
+
+func (g gattDrivers) GetProperty(_ context.Context, devices []domain.Device, deviceID, property string) ([]domain.Device, bool, error) {
+	if d, _ := domain.FindDevice(devices, deviceID); len(d.Endpoints) < 2 {
+		return devices, false, app.DriversDeclined{Err: domain.NewError(domain.CodeUnsupported, "no BLE endpoint"), Refused: true}
+	}
+	return domain.ApplyEnrichments(devices, map[string]domain.Enrichment{deviceID: {Properties: map[string]domain.Property{property: {Value: domain.TextValue("on")}}}}), true, nil
+}
+
+func TestADriverThatNeedsGATTGetsAScanForTheBLEEndpoint(t *testing.T) {
+	f := newFixture(true)
+	r := &osOnlyRadio{radio{devices: []domain.Device{buds()}}}
+	service := app.New(app.Ports{Radio: r, GATT: f.gatt, Drivers: gattDrivers{f.drivers}, Registry: f.drivers})
+	got, err := service.GetProperty(f.ctx(t), "Buds", "mode")
+	if err != nil || !got.Value.Equal(domain.TextValue("on")) || r.scans != 1 {
+		t.Fatalf("got=%+v scans=%d err=%v", got, r.scans, err)
+	}
+}
+
 func TestADriverErrorThatAScanCannotFixIsNotRetried(t *testing.T) {
 	f := newFixture(true)
 	f.drivers.getErr = domain.NewError(domain.CodePermission, "the driver may not do that")
