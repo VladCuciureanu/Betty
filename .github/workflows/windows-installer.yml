@@ -1,6 +1,7 @@
 name: Windows installer
 
 on:
+  # Not again on main: a pull request already runs this on the merged code.
   pull_request:
     paths:
       - '.github/workflows/windows-installer.yml'
@@ -9,15 +10,7 @@ on:
       - 'packaging/windows/**'
       - 'go.mod'
       - 'go.sum'
-  push:
-    branches: ['main']
-    paths:
-      - '.github/workflows/windows-installer.yml'
-      - 'cmd/bt-windows-setup/**'
-      - 'internal/infra/l2cap/**'
-      - 'packaging/windows/**'
-      - 'go.mod'
-      - 'go.sum'
+  workflow_dispatch:
 
 permissions:
   contents: read
