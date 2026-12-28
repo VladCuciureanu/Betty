@@ -48,8 +48,10 @@ jobs:
             sudo apt-get install -y -qq --no-install-recommends "$@"
           }
           fetch update
-          install linux-image-generic virtme-ng qemu-system-x86 bluez dbus strace
-          release="$(ls /lib/modules | grep -- -generic | sort -V | tail -n 1)"
+          # linux-image-generic also brings 650 MB of firmware for hardware the
+          # VM doesn't have, so install the kernel it points to instead.
+          release="$(apt-cache depends linux-image-generic | sed -nE 's/^ *Depends: linux-image-([0-9].*-generic)$/\1/p' | head -n 1)"
+          install "linux-image-$release" "linux-modules-$release" virtme-ng qemu-system-x86 bluez dbus strace
           # Newer Ubuntu releases ship every module with the kernel and have no
           # linux-modules-extra package.
           if apt-cache show "linux-modules-extra-$release" >/dev/null 2>&1; then
